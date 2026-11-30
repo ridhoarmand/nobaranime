@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, Link } from 'react-router-dom';
 import { ResolutionDownloadDropdown } from '../components/anime/ResolutionDownloadDropdown';
@@ -63,16 +63,6 @@ export function AnimeDetail() {
     gcTime: 0,
   });
 
-  useEffect(() => {
-    if (slug) {
-      AnimeApi.syncAnime(slug)
-        .then(() => {
-          queryClient.invalidateQueries({ queryKey: ['anime', slug] });
-        })
-        .catch(() => {});
-    }
-  }, [slug, queryClient]);
-
   const handleSyncData = async () => {
     if (!slug || isSyncing) return;
     setIsSyncing(true);
@@ -81,7 +71,7 @@ export function AnimeDetail() {
       await AnimeApi.syncAnime(slug);
       await queryClient.invalidateQueries({ queryKey: ['anime', slug] });
       setSyncFeedback('Data berhasil diperbarui!');
-    } catch (err: any) {
+    } catch {
       setSyncFeedback('Gagal sinkronisasi. Coba beberapa saat lagi.');
     } finally {
       setIsSyncing(false);

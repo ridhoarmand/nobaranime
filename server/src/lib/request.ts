@@ -19,18 +19,12 @@ const getRandomDelay = (min: number, max: number) => {
 
 export const fetchService = async (url: string, options: any = {}) => {
   const fetchOptions = typeof options === 'number' ? {} : options;
-  // Default to 3 retries (4 attempts) if undefined. If 0 is passed, it means 0 retries (1 attempt).
-  // We use 'maxRetries' as 'maxAttempts' internally in the loop? No, existing logic uses it as attempts.
-  // if maxRetries=3, runs 3 times.
-  // If options.maxRetries is defined, use it. If it is 0, we want 1 attempt?
-  // Actually, let's strictly use input as 'maxRetries' (retries).
-  // So attempts = maxRetries + 1.
 
-  let val = 3;
-  if (typeof options === 'number') val = options;
-  else if (options && typeof options.maxRetries === 'number') val = options.maxRetries;
+  let retries = 3;
+  if (typeof options === 'number') retries = options;
+  else if (options && typeof options.maxRetries === 'number') retries = options.maxRetries;
 
-  const maxAttempts = val + 1;
+  const maxAttempts = retries + 1;
   let attempt = 0;
 
   while (attempt < maxAttempts) {
@@ -96,20 +90,15 @@ export const fetchService = async (url: string, options: any = {}) => {
       }
 
       if (attempt < maxAttempts) {
-        // Only wait if we are going to try again
-        // Use backoff or custom delay? Original logic used backoff for errors.
         const backoffDelay = Math.min(1000 * Math.pow(2, attempt), 10000);
-        // If custom delay is 0 (fail fast), we might still want backoff for failures?
-        // But user wants fail fast.
-        // If fetchOptions.delay === 0, then we should probably respect it?
-        // But delay logic at start of loop handles "between requests".
-        // This is "after failure" backoff.
-        // If maxAttempts is small, backoff matters less.
         await new Promise((resolve) => setTimeout(resolve, backoffDelay));
       } else {
+        // Preserve a real upstream 404/410 so routes can answer "not found" instead of 502.
+        const httpStatus = error?.response?.status;
+        const status = httpStatus === 404 || httpStatus === 410 ? httpStatus : false;
         return {
-          status: false,
-          code: error.code || 500,
+          status,
+          code: httpStatus || error.code || 500,
           message: error.message || 'Failed to fetch data after multiple attempts',
         };
       }
@@ -120,4 +109,40 @@ export const fetchService = async (url: string, options: any = {}) => {
     code: 500,
     message: 'Failed to fetch data after multiple attempts',
   };
+};
+
+const MAX_CONCURRENT_REQUESTS = 3;
+let activeRequests = 0;
+const waitingRequests: Array<() => void> = [];
+
+const acquireSlot = () =>
+  new Promise<void>((resolve) => {
+    if (activeRequests < MAX_CONCURRENT_REQUESTS) {
+      activeRequests++;
+      resolve();
+    } else {
+      waitingRequests.push(resolve);
+    }
+  });
+
+const releaseSlot = () => {
+  const next = waitingRequests.shift();
+  if (next) next();
+  else activeRequests--;
+};
+
+// Live requests must not use the polite 2-5s random delay meant for background jobs.
+// Fail fast: the cache serves stale data and the client retries, so a long retry chain only hurts latency.
+export const liveFetch = async (url: string, options: any = {}) => {
+  await acquireSlot();
+  try {
+    return await fetchService(url, {
+      timeout: 8000,
+      ...options,
+      delay: 0,
+      maxRetries: options.maxRetries ?? 0,
+    });
+  } finally {
+    releaseSlot();
+  }
 };

@@ -1,32 +1,50 @@
 {
-  "name": "nobaranime-app",
+  "name": "nobaranime",
   "version": "2.0.0",
-  "description": "NobarAnime (Otakudesu Clone)",
+  "description": "NobarAnime - live Otakudesu scraper + React client",
   "private": true,
   "type": "module",
-  "workspaces": [
-    "client",
-    "server"
-  ],
   "scripts": {
-    "dev": "concurrently \"npm --prefix client run dev\" \"bun --cwd server dev\"",
-    "dev:client": "npm --prefix client run dev",
-    "dev:server": "bun --cwd server dev",
-    "dev:agent": "bun --cwd server dev:agent",
-    "build": "npm --prefix client run build && bun --cwd server build",
-    "build:client": "npm --prefix client run build",
-    "build:server": "bun --cwd server build",
-    "start": "bun --cwd server dist/index.js",
-    "start:api": "bun --cwd server dist/index.js",
-    "start:agent": "bun --cwd server dist/agent.js",
-    "db:push": "bun --cwd server db:push",
-    "db:generate": "bun --cwd server db:generate",
-    "db:studio": "bun --cwd server db:studio",
-    "agent:check": "bun --cwd server src/agent.ts --check",
-    "agent:ongoing": "bun --cwd server src/agent.ts --ongoing",
-    "agent:schedule": "bun --cwd server src/agent.ts --schedule"
+    "dev": "concurrently -k \"bun run dev:client\" \"bun run dev:server\"",
+    "dev:client": "vite client --config client/vite.config.ts",
+    "dev:server": "bun --watch server/src/index.ts",
+    "build": "bun run build:client && bun run build:server",
+    "build:client": "tsc -b client && vite build client --config client/vite.config.ts",
+    "build:server": "bun build server/src/index.ts --outdir server/dist --target bun --define process.env.NODE_ENV=\\\"production\\\"",
+    "start": "bun run server/dist/index.js",
+    "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -b client",
+    "lint": "eslint --config client/eslint.config.js client/src",
+    "preview": "vite preview client --config client/vite.config.ts"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0-rc.12",
+    "hono": "^4.1.0",
+    "ky": "^1.2.0"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "@eslint/js": "^9.39.1",
+    "@tailwindcss/vite": "^4.2.1",
+    "@tanstack/react-query": "^5.90.21",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.1",
+    "clsx": "^2.1.1",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.39.1",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "eslint-plugin-react-refresh": "^0.4.24",
+    "globals": "^16.5.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.13.1",
+    "tailwind-merge": "^3.5.0",
+    "tailwindcss": "^4.2.1",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.48.0",
+    "vite": "^7.3.1",
+    "vite-plugin-pwa": "^1.2.0"
   }
 }

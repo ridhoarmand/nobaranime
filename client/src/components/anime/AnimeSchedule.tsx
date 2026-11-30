@@ -42,7 +42,7 @@ export function AnimeSchedule({ schedule }: SchedulePageProps) {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {activeSchedule.length > 0 ? (
           activeSchedule.map((anime: ScheduleAnime) => {
-            const epCount = anime.total_episodes || (anime as any).total_eps || (anime as any).available_eps;
+            const epCount = anime.total_episodes || anime.total_eps || anime.available_eps;
             return (
               <Link
                 key={anime.id}

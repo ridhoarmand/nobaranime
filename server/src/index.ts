@@ -1,16 +1,19 @@
 import { Hono } from 'hono';
 import { logger } from 'hono/logger';
 import { cors } from 'hono/cors';
+import { compress } from 'hono/compress';
 import { existsSync } from 'fs';
-import { Scheduler } from './services/scheduler.js';
-import { runAutoMigrations, closeDbPool } from './db/index.js';
 import { apiRouter } from './routes/index.js';
+import { getCompleted, getGenres, getLatest, getSchedule } from './services/scraper/index.js';
 
 const app = new Hono();
 
 // Global Middleware
-app.use('*', logger());
+if (process.env.NODE_ENV !== 'production') {
+  app.use('*', logger());
+}
 app.use('*', cors());
+app.use('*', compress());
 
 // Global Error Handler
 app.onError((err, c) => {
@@ -20,12 +23,14 @@ app.onError((err, c) => {
       status: false,
       message: err.message || 'Internal Server Error',
     },
-    500
+    500,
   );
 });
 
 // Health check
-app.get('/health', (c) => c.json({ status: true, message: 'NobarAnime Server is healthy', uptime: process.uptime() }));
+app.get('/health', (c) =>
+  c.json({ status: true, message: 'NobarAnime Server is healthy', uptime: process.uptime() }),
+);
 
 // Mount API Router
 app.route('/api', apiRouter);
@@ -88,9 +93,10 @@ app.use('*', async (c, next) => {
     return new Response(file, {
       headers: {
         'Content-Type': contentType,
-        'Cache-Control': directPath.endsWith('index.html') || directPath.endsWith('sw.js')
-          ? 'no-cache, no-store, must-revalidate'
-          : 'public, max-age=31536000, immutable',
+        'Cache-Control':
+          directPath.endsWith('index.html') || directPath.endsWith('sw.js')
+            ? 'no-cache, no-store, must-revalidate'
+            : 'public, max-age=31536000, immutable',
       },
     });
   }
@@ -112,21 +118,18 @@ app.use('*', async (c, next) => {
 // ── Server Bootstrap & Lifecycle ──
 const port = parseInt(process.env.PORT || '8000');
 
-runAutoMigrations().catch((err) => console.error('[DB Migration Init Error]', err));
-Scheduler.init();
+// Warm the Home caches first, then the lighter secondary pages.
+const warmCache = async () => {
+  await Promise.allSettled([getLatest(1), getCompleted(1)]);
+  await Promise.allSettled([getGenres(), getSchedule()]);
+  console.log('[NobarAnime] Cache awal siap.');
+};
+
+setTimeout(warmCache, 250);
 
 console.log(`[NobarAnime] Server is running on port ${port}`);
 console.log(`[NobarAnime] Client dist path: ${clientDist}`);
-
-// Graceful shutdown hooks
-const shutdown = async () => {
-  console.log('[NobarAnime] Shutting down server gracefully...');
-  await closeDbPool();
-  process.exit(0);
-};
-
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+console.log('[NobarAnime] Mode: live scraper (tanpa database)');
 
 export default {
   port,

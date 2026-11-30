@@ -43,7 +43,7 @@ export function AnimeWatch() {
       await AnimeApi.syncEpisode(episode);
       await queryClient.invalidateQueries({ queryKey: ['episode', episode] });
       setSyncFeedback('Link episode diperbarui!');
-    } catch (err) {
+    } catch {
       setSyncFeedback('Gagal sinkronisasi link.');
     } finally {
       setIsSyncing(false);

@@ -1,441 +1,345 @@
 import * as cheerio from 'cheerio';
-import { fetchService } from '../../lib/request.js';
-import { db } from '../../db/index.js';
-import { anime, episodes, batches, streams, downloads, batch_downloads, anime_genres } from '../../db/schema.js';
-import { eq } from 'drizzle-orm';
-import { cleanEndpoint, cleanResolution, extractSize } from '../../lib/helpers.js';
+import { liveFetch } from '../../lib/request.js';
+import {
+  cleanEndpoint,
+  extractSize,
+  parseEpisodeNumber,
+  stableId,
+} from '../../lib/helpers.js';
 import { getBaseUrl } from './domain.service.js';
-import { scrapeAnimeDetail } from './anime.scraper.js';
-import { ScrapedEpisodeData } from './types.js';
+import type {
+  ScrapedBatchDetail,
+  ScrapedDownload,
+  ScrapedEpisodeDetail,
+  ScrapedStream,
+} from './types.js';
 
-export const scrapeEpisode = async (endpointStr: string, animeId: number, additionalData: ScrapedEpisodeData = {}) => {
+const MIRROR_ACTION = '2a3505c93b0035d3f455df82bf976b84';
+const NONCE_ACTION = 'aa1208d27f29ca340c92c66d1926f13f';
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const MIRROR_CONCURRENCY = 5;
+const AJAX_TIMEOUT_MS = 3000;
+
+const mapLimit = async <T>(items: T[], limit: number, fn: (item: T) => Promise<void>) => {
+  let index = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const current = items[index++];
+      await fn(current);
+    }
+  });
+  await Promise.all(workers);
+};
+
+export const scrapeEpisodePage = async (endpointStr: string): Promise<ScrapedEpisodeDetail | null> => {
   const baseUrl = getBaseUrl();
-  try {
-    const url = `${baseUrl}/episode/${endpointStr}`;
-    let cookies = '';
-    const response: any = await fetchService(url);
+  const url = `${baseUrl}/episode/${endpointStr}`;
 
+  try {
+    const response: any = await liveFetch(url);
+    if (!response || response.status === false) {
+      throw new Error(`Gagal mengambil episode "${endpointStr}": ${response?.message || 'network error'}`);
+    }
+    if (response.status === 404) return null;
+    if (response.status !== 200) {
+      throw new Error(`Gagal mengambil episode "${endpointStr}" (HTTP ${response.status})`);
+    }
+
+    const $ = cheerio.load(response.data);
+    const pageTitle = $('title').text() || '';
+    if (pageTitle.includes('One moment, please') || pageTitle.includes('Just a moment...') || pageTitle.includes('Attention Required!')) {
+      throw new Error(`Cloudflare challenge saat mengambil episode "${endpointStr}"`);
+    }
+
+    let cookies = '';
     if (response.headers && typeof response.headers.get === 'function') {
       cookies = response.headers.get('set-cookie') || '';
     }
 
-    if (response.status === 200) {
-      const $ = cheerio.load(response.data);
-      const streamElement = $('#lightsVideo').find('#embed_holder');
-      const streamLink = streamElement.find('.responsive-embed-stream iframe, iframe').attr('src') ||
-                         $('#stream1 iframe, .responsive-embed-stream iframe, .stream-frame iframe, iframe').first().attr('src') || '';
+    const streams: ScrapedStream[] = [];
+    const streamLink =
+      $('#lightsVideo').find('#embed_holder').find('.responsive-embed-stream iframe, iframe').attr('src') ||
+      $('#stream1 iframe, .responsive-embed-stream iframe, .stream-frame iframe, iframe').first().attr('src') ||
+      '';
 
-      const streamsList: any[] = [];
-      if (streamLink) {
-        streamsList.push({
-          provider: 'Default',
-          quality: 'Unknown',
-          url: streamLink,
-          is_default: 1,
+    if (streamLink) {
+      streams.push({
+        id: stableId(`default:${endpointStr}`),
+        provider: 'Default',
+        quality: 'Unknown',
+        url: streamLink,
+        is_default: 1,
+      });
+    }
+
+    const getNonce = async (): Promise<string> => {
+      try {
+        const params = new URLSearchParams();
+        params.append('action', NONCE_ACTION);
+        const res = await fetch(`${baseUrl}/wp-admin/admin-ajax.php`, {
+          method: 'POST',
+          headers: {
+            'User-Agent': USER_AGENT,
+            Referer: url,
+            Origin: baseUrl,
+            'X-Requested-With': 'XMLHttpRequest',
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            Cookie: cookies,
+          },
+          body: params,
+          signal: AbortSignal.timeout(AJAX_TIMEOUT_MS),
         });
-      }
-
-      const mirrorElements = $('.mirrorstream').find('ul');
-      const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-
-      const getNonce = async (): Promise<string> => {
+        if (!res.ok) return '';
+        const text = await res.text();
         try {
-          const nonceParams = new URLSearchParams();
-          nonceParams.append('action', 'aa1208d27f29ca340c92c66d1926f13f');
-
-          const res = await fetch(`${baseUrl}/wp-admin/admin-ajax.php`, {
-            method: 'POST',
-            headers: {
-              'User-Agent': userAgent,
-              Referer: url,
-              Origin: baseUrl,
-              'X-Requested-With': 'XMLHttpRequest',
-              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-              Cookie: cookies,
-            },
-            body: nonceParams,
-          });
-
-          if (res.ok) {
-            const text = await res.text();
-            try {
-              const json = JSON.parse(text);
-              return json.data || '';
-            } catch {
-              return '';
-            }
-          }
-          return '';
+          const json = JSON.parse(text);
+          return json.data || '';
         } catch {
           return '';
         }
-      };
+      } catch {
+        return '';
+      }
+    };
 
-      const nonce = await getNonce();
-      const actionHash = '2a3505c93b0035d3f455df82bf976b84';
+    const nonce = await getNonce();
 
-      const processMirrorLink = async (a: any, quality: string) => {
-        const provider = $(a).text().trim();
-        const dataContent = $(a).attr('data-content') || null;
-        let finalUrl = '';
+    const processMirrorLink = async (a: any, quality: string) => {
+      const provider = $(a).text().trim();
+      const dataContent = $(a).attr('data-content') || null;
+      let finalUrl = '';
 
-        if (dataContent) {
-          try {
-            const decoded = Buffer.from(dataContent, 'base64').toString('utf-8');
-            if (decoded.trim().startsWith('{')) {
-              const payload = JSON.parse(decoded);
-              try {
-                const mirrorParams = new URLSearchParams();
-                mirrorParams.append('id', payload.id);
-                mirrorParams.append('i', payload.i);
-                mirrorParams.append('q', payload.q);
-                mirrorParams.append('nonce', nonce);
-                mirrorParams.append('action', actionHash);
+      if (dataContent) {
+        try {
+          const decoded = Buffer.from(dataContent, 'base64').toString('utf-8');
+          if (decoded.trim().startsWith('{')) {
+            const payload = JSON.parse(decoded);
+            try {
+              const params = new URLSearchParams();
+              params.append('id', payload.id);
+              params.append('i', payload.i);
+              params.append('q', payload.q);
+              params.append('nonce', nonce);
+              params.append('action', MIRROR_ACTION);
 
-                const res = await fetch(`${baseUrl}/wp-admin/admin-ajax.php`, {
-                  method: 'POST',
-                  headers: {
-                    'User-Agent': userAgent,
-                    Referer: url,
-                    Origin: baseUrl,
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                    Cookie: cookies,
-                    Accept: '*/*',
-                    'Sec-Fetch-Dest': 'empty',
-                    'Sec-Fetch-Mode': 'cors',
-                    'Sec-Fetch-Site': 'same-origin',
-                  },
-                  body: mirrorParams,
-                });
+              const res = await fetch(`${baseUrl}/wp-admin/admin-ajax.php`, {
+                method: 'POST',
+                headers: {
+                  'User-Agent': USER_AGENT,
+                  Referer: url,
+                  Origin: baseUrl,
+                  'X-Requested-With': 'XMLHttpRequest',
+                  'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                  Cookie: cookies,
+                  Accept: '*/*',
+                  'Sec-Fetch-Dest': 'empty',
+                  'Sec-Fetch-Mode': 'cors',
+                  'Sec-Fetch-Site': 'same-origin',
+                },
+                body: params,
+                signal: AbortSignal.timeout(AJAX_TIMEOUT_MS),
+              });
 
-                if (res.ok) {
-                  let responseData = await res.text();
-                  if (responseData && !responseData.includes('<iframe')) {
-                    try {
-                      responseData = Buffer.from(responseData, 'base64').toString('utf-8');
-                    } catch {}
-                  }
-                  if (responseData && responseData.includes('<iframe')) {
-                    const srcMatch = responseData.match(/src="([^"]+)"/);
-                    if (srcMatch) finalUrl = srcMatch[1];
-                  }
+              if (res.ok) {
+                let responseData = await res.text();
+                if (responseData && !responseData.includes('<iframe')) {
+                  try {
+                    responseData = Buffer.from(responseData, 'base64').toString('utf-8');
+                  } catch {}
                 }
-              } catch {}
-            } else if (decoded.includes('<iframe')) {
-              const srcMatch = decoded.match(/src="([^"]+)"/);
-              if (srcMatch) finalUrl = srcMatch[1];
-            } else {
-              finalUrl = decoded;
-            }
-          } catch {}
-        }
-
-        if (provider) {
-          streamsList.push({
-            provider,
-            quality,
-            url: finalUrl && finalUrl !== '#' && !finalUrl.startsWith('javascript') ? finalUrl : null,
-            is_default: 0,
-          });
-        }
-      };
-
-      if (mirrorElements.length > 0) {
-        for (let i = 0; i < mirrorElements.length; i++) {
-          const ul = mirrorElements[i];
-          const className = $(ul).attr('class') || '';
-          let quality = 'Unknown';
-          if (className.includes('m360p')) quality = '360p';
-          else if (className.includes('m480p')) quality = '480p';
-          else if (className.includes('m720p')) quality = '720p';
-          else if (className.includes('m1080p')) quality = '1080p';
-
-          const links = $(ul).find('li a').toArray();
-          for (const a of links) {
-            await processMirrorLink(a, quality);
-          }
-        }
-      } else {
-        const backupMirrors = $('.mirrorstream').find('a').toArray();
-        for (const a of backupMirrors) {
-          await processMirrorLink(a, 'Unknown');
-        }
-      }
-
-      let epCredit: string | null = null;
-      let epEncoder: string | null = null;
-      $('.infoepisode p, .info-eps p, .infozingle p, .kategoz p, .info p').each((_, p) => {
-        const text = $(p).text();
-        const [k, ...v] = text.split(':');
-        if (k && v.length > 0) {
-          const val = v.join(':').trim();
-          if (k.toLowerCase().includes('credit') || k.toLowerCase().includes('fansub')) {
-            epCredit = val;
-          } else if (k.toLowerCase().includes('encoder')) {
-            epEncoder = val;
-          }
-        }
-      });
-
-      const downloadsList: any[] = [];
-      $('.download ul li, .download-eps ul li, .moredl ul li').each((i, li) => {
-        const lineText = $(li).text();
-        const size = extractSize(lineText);
-        const rawResolution = $(li).find('strong').text().trim();
-        if (rawResolution) {
-          const parts = rawResolution.split(/\s+/);
-          let format = '';
-          let resolution = rawResolution;
-          if (parts.length >= 2) {
-            format = parts[0];
-            resolution = parts.slice(1).join(' ');
-          }
-
-          $(li)
-            .find('a')
-            .each((j, link) => {
-              const provider = $(link).text().trim();
-              const dlUrl = $(link).attr('href');
-              if (provider && dlUrl) {
-                downloadsList.push({
-                  provider,
-                  resolution,
-                  format,
-                  size,
-                  url: dlUrl,
-                });
+                if (responseData && responseData.includes('<iframe')) {
+                  const srcMatch = responseData.match(/src="([^"]+)"/);
+                  if (srcMatch) finalUrl = srcMatch[1];
+                }
               }
-            });
-        }
-      });
-
-      let episode_date: string | null = null;
-      if (additionalData.episode_date) {
-        let dateStr = additionalData.episode_date.trim().replace(/,/g, '');
-        dateStr = dateStr.replace(/([A-Za-z]+)(\d{4})/, '$1 $2');
-        let parsedDate: string | null = null;
-        const bulan = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-        const regex = new RegExp(bulan.join('|'), 'i');
-        if (regex.test(dateStr)) {
-          const parts = dateStr.split(' ');
-          if (parts.length >= 3) {
-            const day = parts[0].padStart(2, '0');
-            const month = (bulan.findIndex((b) => b.toLowerCase() === parts[1].toLowerCase()) + 1).toString().padStart(2, '0');
-            let year = parts[2];
-            if (year.length === 2) year = '20' + year;
-            parsedDate = `${year}-${month}-${day}`;
+            } catch {}
+          } else if (decoded.includes('<iframe')) {
+            const srcMatch = decoded.match(/src="([^"]+)"/);
+            if (srcMatch) finalUrl = srcMatch[1];
+          } else {
+            finalUrl = decoded;
           }
-        } else if (/\d{4}-\d{2}-\d{2}/.test(dateStr)) {
-          parsedDate = dateStr.slice(0, 10);
-        } else {
-          const parsed = Date.parse(dateStr);
-          if (!isNaN(parsed)) {
-            parsedDate = new Date(parsed).toISOString().slice(0, 10);
-          }
-        }
-
-        if (parsedDate) {
-          const now = new Date();
-          const hh = now.getHours().toString().padStart(2, '0');
-          const mm = now.getMinutes().toString().padStart(2, '0');
-          const ss = now.getSeconds().toString().padStart(2, '0');
-          episode_date = `${parsedDate} ${hh}:${mm}:${ss}`;
-        }
+        } catch {}
       }
 
-      let parentHref = $('.theseries a, .cukder a[href*="/anime/"]').attr('href');
-      if (!parentHref) {
-        $('a[href*="/anime/"]').each((_, a) => {
-          const h = $(a).attr('href') || '';
-          if (!h.includes('facebook') && !h.includes('twitter') && !h.includes('sharer') && !parentHref) {
-            parentHref = h;
-          }
+      if (provider) {
+        streams.push({
+          id: stableId(`${endpointStr}:${provider}:${quality}`),
+          provider,
+          quality,
+          url: finalUrl && finalUrl !== '#' && !finalUrl.startsWith('javascript') ? finalUrl : null,
+          is_default: 0,
         });
       }
-      const parentAnimeEndpoint = cleanEndpoint(parentHref);
-      let finalAnimeId = animeId;
+    };
 
-      if (parentAnimeEndpoint) {
-        let parentAnime = await db.query.anime.findFirst({ where: eq(anime.endpoint, parentAnimeEndpoint) });
-        if (!parentAnime) {
-          console.log(`[Parent Sync] Parent anime "${parentAnimeEndpoint}" not found in DB. Scraping parent anime metadata only...`);
-          parentAnime = await scrapeAnimeDetail(parentAnimeEndpoint, false, false);
-        }
-        if (parentAnime?.id) {
-          finalAnimeId = parentAnime.id;
-        }
-      }
+    const mirrorTasks: Array<{ a: any; quality: string }> = [];
+    const mirrorElements = $('.mirrorstream').find('ul');
+    if (mirrorElements.length > 0) {
+      for (let i = 0; i < mirrorElements.length; i++) {
+        const ul = mirrorElements[i];
+        const className = $(ul).attr('class') || '';
+        let quality = 'Unknown';
+        if (className.includes('m360p')) quality = '360p';
+        else if (className.includes('m480p')) quality = '480p';
+        else if (className.includes('m720p')) quality = '720p';
+        else if (className.includes('m1080p')) quality = '1080p';
 
-      if (finalAnimeId <= 0) {
-        const slugCandidate = endpointStr.replace(/-episode-\d+.*$/i, '-sub-indo').replace(/-sub-indo-sub-indo$/i, '-sub-indo');
-        let parentAnime = await db.query.anime.findFirst({ where: eq(anime.endpoint, slugCandidate) });
-        if (!parentAnime) {
-          console.log(`[Parent Sync Fallback] Scraping candidate parent anime "${slugCandidate}" metadata only...`);
-          parentAnime = await scrapeAnimeDetail(slugCandidate, false, false);
-        }
-        if (parentAnime?.id) {
-          finalAnimeId = parentAnime.id;
+        for (const a of $(ul).find('li a').toArray()) {
+          mirrorTasks.push({ a, quality });
         }
       }
-
-      if (finalAnimeId <= 0) {
-        console.error(`[Episode Scrape] Skipping episode "${endpointStr}" because no parent anime found in DB.`);
-        return null;
+    } else {
+      for (const a of $('.mirrorstream').find('a').toArray()) {
+        mirrorTasks.push({ a, quality: 'Unknown' });
       }
-
-      if (streamsList.length === 0 && downloadsList.length === 0) {
-        console.warn(`[Episode Scrape] Skipping invalid episode "${endpointStr}" because 0 streams and 0 downloads found.`);
-        return null;
-      }
-
-      const epTitle = $('.venutama > h1').text() || additionalData.episode_title || '';
-      let epNum = additionalData.episode_number;
-      if (epNum === null || epNum === undefined || isNaN(epNum) || epNum === 0) {
-        const epMatch = epTitle.match(/Episode\s+(\d+(\.\d+)?)/i) || endpointStr.match(/episode-(\d+(\.\d+)?)/i);
-        if (epMatch) epNum = parseFloat(epMatch[1]);
-      }
-
-      const episodeData = {
-        anime_id: finalAnimeId,
-        title: epTitle,
-        episode_number: epNum || null,
-        endpoint: endpointStr,
-        credit: epCredit ? epCredit.slice(0, 100) : null,
-        encoder: epEncoder ? epEncoder.slice(0, 100) : null,
-        date: episode_date,
-      };
-
-      console.log(`Saving episode: ${episodeData.title} | Anime ID: ${finalAnimeId} | Streams: ${streamsList.length} | Downloads: ${downloadsList.length}`);
-      await db.transaction(async (tx) => {
-        await tx.insert(episodes).values(episodeData).onDuplicateKeyUpdate({ set: episodeData });
-        const epRecord = await tx.query.episodes.findFirst({
-          where: eq(episodes.endpoint, endpointStr),
-          columns: { id: true },
-        });
-
-        if (epRecord) {
-          const epId = epRecord.id;
-          await tx.delete(streams).where(eq(streams.episode_id, epId));
-          if (streamsList.length > 0) {
-            await tx.insert(streams).values(streamsList.map((s) => ({ ...s, episode_id: epId })));
-          }
-
-          await tx.delete(downloads).where(eq(downloads.episode_id, epId));
-          if (downloadsList.length > 0) {
-            await tx.insert(downloads).values(downloadsList.map((d) => ({ ...d, episode_id: epId })));
-          }
-
-          if (finalAnimeId) {
-            const epList = await tx.query.episodes.findMany({ where: eq(episodes.anime_id, finalAnimeId) });
-            await tx.update(anime).set({ available_eps: epList.length, updated_at: new Date() }).where(eq(anime.id, finalAnimeId));
-          }
-
-          if (animeId > 0 && animeId !== finalAnimeId) {
-            const oldEps = await tx.query.episodes.findMany({ where: eq(episodes.anime_id, animeId) });
-            if (oldEps.length === 0) {
-              console.log(`[Orphan Cleanup] Deleting orphan anime ID ${animeId}`);
-              await tx.delete(anime_genres).where(eq(anime_genres.anime_id, animeId));
-              await tx.delete(anime).where(eq(anime.id, animeId));
-            }
-          }
-        }
-      });
-
-      return { ...episodeData, streams_count: streamsList.length, downloads_count: downloadsList.length };
     }
+
+    await mapLimit(mirrorTasks, MIRROR_CONCURRENCY, ({ a, quality }) => processMirrorLink(a, quality));
+
+    let epCredit: string | null = null;
+    let epEncoder: string | null = null;
+    const infoTexts = $('.infoepisode p, .info-eps p, .infozingle p, .kategoz p, .info p')
+      .toArray()
+      .map((el: any) => $(el).text());
+
+    for (const text of infoTexts) {
+      const [key, ...valueParts] = text.split(':');
+      if (!key || valueParts.length === 0) continue;
+      const value = valueParts.join(':').trim();
+      if (key.toLowerCase().includes('credit') || key.toLowerCase().includes('fansub')) {
+        epCredit = value.slice(0, 100);
+      } else if (key.toLowerCase().includes('encoder')) {
+        epEncoder = value.slice(0, 100);
+      }
+    }
+
+    const downloads: Record<string, ScrapedDownload[]> = {};
+    $('.download ul li, .download-eps ul li, .moredl ul li').each((_: number, li: any) => {
+      const lineText = $(li).text();
+      const size = extractSize(lineText);
+      const rawResolution = $(li).find('strong').text().trim();
+      if (!rawResolution) return;
+
+      const parts = rawResolution.split(/\s+/);
+      let format = '';
+      let resolution = rawResolution;
+      if (parts.length >= 2) {
+        format = parts[0];
+        resolution = parts.slice(1).join(' ');
+      }
+
+      $(li)
+        .find('a')
+        .each((_: number, link: any) => {
+          const provider = $(link).text().trim();
+          const downloadUrl = $(link).attr('href');
+          if (!provider || !downloadUrl) return;
+          if (!downloads[resolution]) downloads[resolution] = [];
+          downloads[resolution].push({ provider, format, size, url: downloadUrl });
+        });
+    });
+
+    if (streams.length === 0 && Object.keys(downloads).length === 0) {
+      console.warn(`[Episode] "${endpointStr}" tidak punya stream/download, dianggap gagal.`);
+      return null;
+    }
+
+    const title = $('.venutama > h1').text().trim() || endpointStr;
+    const parentHref =
+      $('.flir a[href*="/anime/"]').first().attr('href') ||
+      $('.theseries a').first().attr('href') ||
+      $('a[href*="/anime/"]').first().attr('href') ||
+      '';
+
+    return {
+      id: stableId(endpointStr),
+      title,
+      episode_number: parseEpisodeNumber(title, endpointStr),
+      endpoint: endpointStr,
+      credit: epCredit,
+      encoder: epEncoder,
+      date: null,
+      parent_endpoint: cleanEndpoint(parentHref) || null,
+      streams,
+      downloads,
+      prev_episode: null,
+      next_episode: null,
+    };
   } catch (error: any) {
     console.error(`Error scraping episode (${endpointStr}):`, error.message);
-    return null;
+    throw error;
   }
 };
 
-export const scrapeBatchEpisode = async (endpointStr: string, animeId: number) => {
+export const scrapeBatchPage = async (endpointStr: string): Promise<ScrapedBatchDetail | null> => {
   const baseUrl = getBaseUrl();
+
   try {
-    const existingBatch = await db.query.batches.findFirst({
-      where: eq(batches.endpoint, endpointStr),
+    const primaryUrl = endpointStr.includes('lengkap') ? `${baseUrl}/lengkap/${endpointStr}` : `${baseUrl}/batch/${endpointStr}`;
+    let response: any = await liveFetch(primaryUrl);
+
+    if (!response || response.status === false || response.status === 404) {
+      const fallbackUrl = endpointStr.includes('lengkap') ? `${baseUrl}/batch/${endpointStr}` : `${baseUrl}/lengkap/${endpointStr}`;
+      response = await liveFetch(fallbackUrl);
+    }
+
+    if (!response || response.status === false) {
+      throw new Error(`Gagal mengambil batch "${endpointStr}": ${response?.message || 'network error'}`);
+    }
+    if (response.status === 404) return null;
+    if (response.status !== 200) {
+      throw new Error(`Gagal mengambil batch "${endpointStr}" (HTTP ${response.status})`);
+    }
+
+    const $ = cheerio.load(response.data);
+    let title = $('.batchlink > h4').first().text().trim() || endpointStr;
+    if (title.length > 255) title = `${title.substring(0, 252)}...`;
+
+    const download_links: Record<string, Array<{ title: string; url: string; size: string | null }>> = {};
+
+    $('.batchlink > ul > li').each((_: number, li: any) => {
+      const lineText = $(li).text();
+      const size = extractSize(lineText);
+      const rawResolution = $(li).find('strong').text().trim();
+      if (!rawResolution) return;
+
+      const parts = rawResolution.split(/\s+/);
+      let resolution = rawResolution;
+      if (parts.length >= 2) resolution = parts.slice(1).join(' ');
+
+      $(li)
+        .find('a')
+        .each((_: number, link: any) => {
+          const provider = $(link).text().trim();
+          const downloadUrl = $(link).attr('href');
+          if (!provider || !downloadUrl) return;
+          if (!download_links[resolution]) download_links[resolution] = [];
+          download_links[resolution].push({ title: provider, url: downloadUrl, size });
+        });
     });
 
-    if (existingBatch) {
-      const existingDownloads = await db.select({ id: batch_downloads.id }).from(batch_downloads).where(eq(batch_downloads.batch_id, existingBatch.id)).limit(1);
-      if (existingDownloads.length > 0) {
-        return existingBatch;
-      }
-      console.log(`[Batch] Existing batch found but no downloads, re-scraping: ${endpointStr}`);
+    if (Object.keys(download_links).length === 0) {
+      console.warn(`[Batch] "${endpointStr}" tidak punya link download, dianggap gagal.`);
+      return null;
     }
 
-    let url = endpointStr.includes('lengkap') ? `${baseUrl}/lengkap/${endpointStr}` : `${baseUrl}/batch/${endpointStr}`;
-    let response: any = await fetchService(url);
+    const parentHref =
+      $('.theseries a').first().attr('href') ||
+      $('.flir a[href*="/anime/"]').first().attr('href') ||
+      $('a[href*="/anime/"]').first().attr('href') ||
+      '';
 
-    if (response.status !== 200) {
-      const fallbackUrl = endpointStr.includes('lengkap') ? `${baseUrl}/batch/${endpointStr}` : `${baseUrl}/lengkap/${endpointStr}`;
-      response = await fetchService(fallbackUrl);
-    }
-
-    if (response.status === 200) {
-      const $ = cheerio.load(response.data);
-      let batch_title = $('.batchlink > h4').first().text().trim();
-      if (batch_title.length > 255) {
-        batch_title = batch_title.substring(0, 252) + '...';
-      }
-
-      const downloadsList: any[] = [];
-      $('.batchlink > ul > li').each((i, li) => {
-        const lineText = $(li).text();
-        const size = extractSize(lineText);
-        const rawResolution = $(li).find('strong').text().trim();
-        if (rawResolution) {
-          let format = '';
-          let resolution = rawResolution;
-          const parts = rawResolution.split(/\s+/);
-          if (parts.length >= 2) {
-            format = parts[0];
-            resolution = parts.slice(1).join(' ');
-          }
-
-          $(li)
-            .find('a')
-            .each((j, link) => {
-              const provider = $(link).text().trim();
-              const dlUrl = $(link).attr('href');
-              if (provider && dlUrl) {
-                downloadsList.push({
-                  provider,
-                  resolution,
-                  format,
-                  size,
-                  url: dlUrl,
-                });
-              }
-            });
-        }
-      });
-
-      const batchData = {
-        anime_id: animeId,
-        title: batch_title,
-        endpoint: endpointStr,
-      };
-
-      return await db.transaction(async (tx) => {
-        await tx.insert(batches).values(batchData).onDuplicateKeyUpdate({ set: batchData });
-        const batchRecord = await tx.query.batches.findFirst({
-          where: eq(batches.endpoint, endpointStr),
-        });
-
-        if (batchRecord) {
-          const batchId = batchRecord.id;
-          await tx.delete(batch_downloads).where(eq(batch_downloads.batch_id, batchId));
-          if (downloadsList.length > 0) {
-            await tx.insert(batch_downloads).values(downloadsList.map((d) => ({ ...d, batch_id: batchId })));
-          }
-        }
-        return batchRecord;
-      });
-    }
+    return {
+      id: stableId(endpointStr),
+      title,
+      endpoint: endpointStr,
+      parent_endpoint: cleanEndpoint(parentHref) || null,
+      download_links,
+    };
   } catch (error: any) {
-    console.error(`Error scraping batch episode (${endpointStr}):`, error.message);
-    return null;
+    console.error(`Error scraping batch (${endpointStr}):`, error.message);
+    throw error;
   }
 };

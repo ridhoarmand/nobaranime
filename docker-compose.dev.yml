@@ -1,39 +1,25 @@
-version: '3.8'
-
 services:
-  app:
-    container_name: nobaranime-dev
+  nobaranime:
+    container_name: nobaranime-local
     build:
       context: .
       dockerfile: Dockerfile
+    image: nobaranime:local
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     environment:
-      - PORT=8000
-      - NODE_ENV=development
-      - DATABASE_URL=mysql://root:rootpassword@mysql:3306/otakudesu
-      - BASE_URL=https://otakudesu.blog
-    depends_on:
-      mysql:
-        condition: service_healthy
-
-  mysql:
-    image: mysql:8.0
-    container_name: nobaranime-mysql
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: rootpassword
-      MYSQL_DATABASE: otakudesu
-    ports:
-      - "3306:3306"
-    volumes:
-      - mysql_data:/var/lib/mysql
+      PORT: 8000
+      NODE_ENV: production
+      BASE_URL: ${BASE_URL:-https://otakudesu.blog}
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-prootpassword"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-volumes:
-  mysql_data:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

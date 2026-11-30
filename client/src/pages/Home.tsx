@@ -14,13 +14,13 @@ export function Home() {
   const { data: ongoing, isLoading: ongoingLoading } = useQuery({
     queryKey: ['latest-episodes', 1],
     queryFn: () => AnimeApi.getLatestEpisodes(1),
-    refetchInterval: (query) => (query.state.data?.data?.length ? false : 3000),
+    refetchInterval: (query) => (query.state.data?.data?.length ? false : 10000),
   });
 
   const { data: completed, isLoading: completedLoading } = useQuery({
     queryKey: ['completed', 1],
     queryFn: () => AnimeApi.getCompleted(1),
-    refetchInterval: (query) => (query.state.data?.data?.length ? false : 3000),
+    refetchInterval: (query) => (query.state.data?.data?.length ? false : 10000),
   });
 
   const continueWatchingList = history
@@ -29,7 +29,7 @@ export function Home() {
 
   const followedSlugSet = new Set(followed.map((item) => item.slug));
   const followedLatestReleases = (ongoing?.data || [])
-    .filter((anime) => followedSlugSet.has(anime.endpoint) && !!anime.last_episode_slug)
+    .filter((anime) => followedSlugSet.has(anime.endpoint))
     .slice(0, 10);
 
   if (ongoingLoading && completedLoading) {

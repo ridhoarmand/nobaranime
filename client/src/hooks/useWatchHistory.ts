@@ -83,11 +83,7 @@ export function useWatchHistory() {
       return [];
     }
   });
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  useEffect(() => {
-    setIsLoaded(true);
-  }, []);
+  const [isLoaded] = useState(true);
 
   // Save history to localStorage
   useEffect(() => {

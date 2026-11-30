@@ -1,20 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import { cn } from '../lib/utils';
 
-interface ImageWithFallbackProps extends React.ImgHTMLAttributes<HTMLImageElement> {
+interface ImageWithFallbackProps extends Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src'> {
+  src?: string | null;
   fallbackText?: string;
   containerClassName?: string;
 }
 
 export function ImageWithFallback({ src, alt, className, fallbackText, containerClassName, ...props }: ImageWithFallbackProps) {
-  const [error, setError] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    setError(false);
-    setLoaded(false);
-  }, [src]);
+  const [status, setStatus] = useState({ src, error: false, loaded: false });
+  const error = status.src === src && status.error;
+  const loaded = status.src === src && status.loaded;
 
   if (error || !src) {
     return (
@@ -28,12 +25,12 @@ export function ImageWithFallback({ src, alt, className, fallbackText, container
   return (
     <div className={cn('relative overflow-hidden', containerClassName)}>
       <img
-        src={src}
+        src={src || undefined}
         alt={alt}
         referrerPolicy="no-referrer"
         className={cn(className, 'transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0')}
-        onError={() => setError(true)}
-        onLoad={() => setLoaded(true)}
+        onError={() => setStatus({ src, error: true, loaded: false })}
+        onLoad={() => setStatus({ src, error: false, loaded: true })}
         {...props}
       />
       {!loaded && (

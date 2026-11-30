@@ -1,35 +1,153 @@
-import { checkDomainStatus, getBaseUrl, setBaseUrl, normalizeThumbUrl } from './domain.service.js';
+import { cached, invalidateCache, TTL } from '../../lib/cache.js';
+import { scrapeAnimeDetail } from './anime.scraper.js';
+import { scrapeBatchPage, scrapeEpisodePage } from './episode.scraper.js';
+import { scrapeGenreAnime, scrapeGenreList } from './genre.scraper.js';
 import {
-  scrapeOngoingAnime,
-  scrapeCompletedAnime,
-  scrapeAllAnime,
-  scrapeAnimeDetail,
-  scrapeAnimeEpisode,
-} from './anime.scraper.js';
-import { scrapeEpisode, scrapeBatchEpisode } from './episode.scraper.js';
+  scrapeAnimeDirectory,
+  scrapeCompletedPage,
+  scrapeOngoingPage,
+} from './list.scraper.js';
 import { scrapeSchedule } from './schedule.scraper.js';
 import { searchAnime } from './search.scraper.js';
-import { backfillLegacyAnime } from './backfill.service.js';
-import { scrapeHomepageReleases, checkNewEpisodes, purgeOrphanAnime } from './maintenance.service.js';
+import {
+  checkDomainStatus,
+  getBaseUrl,
+  normalizeThumbUrl,
+  setBaseUrl,
+} from './domain.service.js';
+import type {
+  ScrapedAnimeItem,
+  ScrapedBatchDetail,
+  ScrapedEpisodeDetail,
+  ScrapedGenre,
+  ScrapedListResult,
+  ScrapedSchedule,
+} from './types.js';
+
+const summarizeAnime = (anime: ScrapedAnimeItem): ScrapedAnimeItem => ({
+  id: anime.id,
+  title: anime.title,
+  endpoint: anime.endpoint,
+  thumb: anime.thumb ?? null,
+  status: anime.status,
+  score: anime.score ?? null,
+  type: anime.type ?? null,
+  duration: anime.duration ?? null,
+  season: anime.season ?? null,
+  total_eps: anime.total_eps ?? null,
+  total_episodes: anime.total_episodes ?? null,
+  available_eps: anime.available_eps ?? null,
+  genres: anime.genres,
+});
+
+export const getOngoing = (page = 1): Promise<ScrapedListResult> =>
+  cached(`ongoing:${page}`, TTL.LIST, () => scrapeOngoingPage(page));
+
+// The homepage has no pagination; ongoing pages are the freshest release list.
+export const getLatest = (page = 1): Promise<ScrapedListResult> => getOngoing(page);
+
+export const getCompleted = (page = 1): Promise<ScrapedListResult> =>
+  cached(`completed:${page}`, TTL.LIST, () => scrapeCompletedPage(page));
+
+export const getAnimeDirectory = (): Promise<ScrapedAnimeItem[]> =>
+  cached('directory', TTL.DIRECTORY, scrapeAnimeDirectory);
+
+export const getAnimeDetail = (endpoint: string): Promise<ScrapedAnimeItem | null> =>
+  cached(`anime:${endpoint}`, TTL.DETAIL, () => scrapeAnimeDetail(endpoint));
+
+export const getEpisodeDetail = (endpoint: string): Promise<ScrapedEpisodeDetail | null> =>
+  cached(`episode:${endpoint}`, TTL.EPISODE, async () => {
+    const episode = await scrapeEpisodePage(endpoint);
+    if (!episode) return null;
+
+    let anime: ScrapedAnimeItem | null = null;
+    if (episode.parent_endpoint) {
+      anime = await getAnimeDetail(episode.parent_endpoint).catch(() => null);
+    }
+
+    let prev_episode: string | null = null;
+    let next_episode: string | null = null;
+    let date = episode.date;
+
+    if (anime?.episodes) {
+      const index = anime.episodes.findIndex((item) => item.endpoint === endpoint);
+      if (index >= 0) {
+        date = anime.episodes[index].date ?? date;
+        if (index > 0) prev_episode = anime.episodes[index - 1].endpoint;
+        if (index < anime.episodes.length - 1) next_episode = anime.episodes[index + 1].endpoint;
+      }
+    }
+
+    return {
+      ...episode,
+      anime_id: anime?.id ?? 0,
+      date,
+      anime: anime ? summarizeAnime(anime) : null,
+      prev_episode,
+      next_episode,
+    };
+  });
+
+export const getBatchDetail = (endpoint: string): Promise<ScrapedBatchDetail | null> =>
+  cached(`batch:${endpoint}`, TTL.BATCH, async () => {
+    const batch = await scrapeBatchPage(endpoint);
+    if (!batch) return null;
+
+    let anime: ScrapedAnimeItem | null = null;
+    if (batch.parent_endpoint) {
+      anime = await getAnimeDetail(batch.parent_endpoint).catch(() => null);
+    }
+
+    return {
+      ...batch,
+      anime_id: anime?.id ?? 0,
+      anime: anime ? summarizeAnime(anime) : null,
+    };
+  });
+
+export const getGenres = (): Promise<ScrapedGenre[]> =>
+  cached('genres', TTL.GENRE, scrapeGenreList);
+
+export const getGenreAnime = (name: string, page = 1): Promise<ScrapedListResult> =>
+  cached(`genre:${name.toLowerCase()}:${page}`, TTL.LIST, () => scrapeGenreAnime(name, page));
+
+export const getSchedule = (): Promise<ScrapedSchedule> =>
+  cached('schedule', TTL.SCHEDULE, scrapeSchedule);
+
+export const getSearch = (query: string, limit = 50): Promise<ScrapedAnimeItem[]> =>
+  cached(`search:${query.toLowerCase()}:${limit}`, TTL.SEARCH, () => searchAnime(query, limit));
+
+export const syncAnime = async (endpoint: string) => {
+  invalidateCache(`anime:${endpoint}`);
+  invalidateCache('latest:');
+  invalidateCache('ongoing:');
+  invalidateCache('completed:');
+  return getAnimeDetail(endpoint);
+};
+
+export const syncEpisode = async (endpoint: string) => {
+  invalidateCache(`episode:${endpoint}`);
+  return getEpisodeDetail(endpoint);
+};
 
 export const ScraperService = {
   checkDomainStatus,
   getBaseUrl,
   setBaseUrl,
   normalizeThumbUrl,
-  scrapeOngoingAnime,
-  scrapeCompletedAnime,
-  scrapeAllAnime,
-  scrapeAnimeDetail,
-  scrapeAnimeEpisode,
-  scrapeEpisode,
-  scrapeBatchEpisode,
-  scrapeSchedule,
-  scrapeHomepageReleases,
-  checkNewEpisodes,
-  purgeOrphanAnime,
-  searchAnime,
-  backfillLegacyAnime,
+  getOngoing,
+  getLatest,
+  getCompleted,
+  getAnimeDirectory,
+  getAnimeDetail,
+  getEpisodeDetail,
+  getBatchDetail,
+  getGenres,
+  getGenreAnime,
+  getSchedule,
+  getSearch,
+  syncAnime,
+  syncEpisode,
 };
 
 export {
@@ -37,17 +155,4 @@ export {
   getBaseUrl,
   setBaseUrl,
   normalizeThumbUrl,
-  scrapeOngoingAnime,
-  scrapeCompletedAnime,
-  scrapeAllAnime,
-  scrapeAnimeDetail,
-  scrapeAnimeEpisode,
-  scrapeEpisode,
-  scrapeBatchEpisode,
-  scrapeSchedule,
-  scrapeHomepageReleases,
-  checkNewEpisodes,
-  purgeOrphanAnime,
-  searchAnime,
-  backfillLegacyAnime,
 };

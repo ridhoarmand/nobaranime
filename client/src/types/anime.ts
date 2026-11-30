@@ -115,6 +115,8 @@ export interface ScheduleAnime {
   id: number;
   title: string;
   endpoint: string;
-  thumb: string;
-  total_episodes: number;
+  thumb?: string | null;
+  total_episodes?: number | null;
+  total_eps?: number | null;
+  available_eps?: number | null;
 }

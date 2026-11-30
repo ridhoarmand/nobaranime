@@ -43,11 +43,7 @@ function loadPreferences(): AnimePreferencesState {
 
 export function useAnimePreferences() {
   const [state, setState] = useState<AnimePreferencesState>(() => loadPreferences());
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  useEffect(() => {
-    setIsLoaded(true);
-  }, []);
+  const [isLoaded] = useState(true);
 
   useEffect(() => {
     if (!isLoaded) return;

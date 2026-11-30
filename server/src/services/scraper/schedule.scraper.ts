@@ -1,69 +1,51 @@
 import * as cheerio from 'cheerio';
-import { fetchService } from '../../lib/request.js';
-import { db } from '../../db/index.js';
-import { anime } from '../../db/schema.js';
-import { eq } from 'drizzle-orm';
+import { liveFetch } from '../../lib/request.js';
+import { cleanEndpoint, stableId } from '../../lib/helpers.js';
 import { getBaseUrl } from './domain.service.js';
-import { scrapeAnimeDetail } from './anime.scraper.js';
+import type { ScrapedAnimeItem, ScrapedSchedule } from './types.js';
 
-export const scrapeSchedule = async () => {
+const DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu', 'Random'];
+
+export const scrapeSchedule = async (): Promise<ScrapedSchedule> => {
   const baseUrl = getBaseUrl();
-  try {
-    const url = `${baseUrl}/jadwal-rilis/`;
-    const response: any = await fetchService(url);
+  const response: any = await liveFetch(`${baseUrl}/jadwal-rilis/`);
 
-    if (response.status === 200) {
-      const $ = cheerio.load(response.data);
-
-      let totalUpdated = 0;
-      let totalNew = 0;
-
-      const headers = $('h2').toArray();
-      for (const el of headers) {
-        let day = $(el).text().trim();
-        if (/random/i.test(day)) day = 'Random';
-
-        const nextUl = $(el).nextAll('ul').first();
-        if (nextUl.length > 0) {
-          const links = nextUl.find('li a').toArray();
-          for (const link of links) {
-            const title = $(link).text().trim();
-            const href = $(link).attr('href') || '';
-            const endpointMatch = href.match(/\/anime\/([^\/]+)\/?/);
-            const endpoint = endpointMatch ? endpointMatch[1] : '';
-            if (!endpoint) continue;
-
-            const existing = await db.query.anime.findFirst({
-              where: eq(anime.endpoint, endpoint),
-              columns: { id: true },
-            });
-
-            if (existing) {
-              await db.update(anime).set({ broadcast_day: day }).where(eq(anime.id, existing.id));
-              totalUpdated++;
-            } else {
-              await db
-                .insert(anime)
-                .values({
-                  title,
-                  endpoint,
-                  status: 'Ongoing',
-                  broadcast_day: day,
-                  available_eps: 0,
-                  total_eps: null,
-                })
-                .onDuplicateKeyUpdate({ set: { broadcast_day: day } });
-
-              console.log(`[Schedule] New anime: ${title} (${day}) → scraping detail...`);
-              await scrapeAnimeDetail(endpoint);
-              totalNew++;
-            }
-          }
-        }
-      }
-      console.log(`Schedule updated: ${totalUpdated} updated, ${totalNew} new anime scraped.`);
-    }
-  } catch (error) {
-    console.error('Error scraping schedule:', error);
+  if (response.status !== 200) {
+    throw new Error(`Gagal mengambil jadwal rilis (HTTP ${response.status || 'error'})`);
   }
+
+  const $ = cheerio.load(response.data);
+  const schedule: ScrapedSchedule = {};
+  for (const day of DAYS) schedule[day] = [];
+
+  $('h2').each((_: number, header: any) => {
+    let day = $(header).text().trim();
+    if (/random/i.test(day)) day = 'Random';
+    if (!DAYS.includes(day)) return;
+
+    const list = $(header).nextAll('ul').first();
+    list.find('li a').each((_: number, link: any) => {
+      const title = $(link).text().trim();
+      const endpoint = cleanEndpoint($(link).attr('href'));
+      if (!title || !endpoint) return;
+
+      const item: ScrapedAnimeItem = {
+        id: stableId(endpoint),
+        title,
+        endpoint,
+        thumb: null,
+        status: 'Ongoing',
+        available_eps: 0,
+        total_eps: null,
+        total_episodes: null,
+        broadcast_day: day,
+      };
+
+      if (!schedule[day].some((existing) => existing.endpoint === endpoint)) {
+        schedule[day].push(item);
+      }
+    });
+  });
+
+  return schedule;
 };
