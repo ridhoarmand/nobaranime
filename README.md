@@ -2,8 +2,6 @@
 
 Platform streaming anime **fullstack dalam satu container**: React 19 + Hono/Bun. Backend mengambil data langsung dari Otakudesu, **tanpa database**, lalu menyimpannya sebentar di cache memori.
 
-[![GHCR](https://img.shields.io/badge/ghcr.io-ridhoarmand%2Fnobaranime-2496ED?logo=docker&logoColor=white)](https://github.com/ridhoarmand/nobaranime/pkgs/container/nobaranime)
-
 ---
 
 ## Kenapa Ringan?
@@ -23,7 +21,7 @@ Platform streaming anime **fullstack dalam satu container**: React 19 + Hono/Bun
 | :--- | :--- |
 | **Frontend (`client/`)** | React 19, Vite, Tailwind CSS v4, TanStack Query, React Router v7, LocalStorage |
 | **Backend (`server/`)** | Bun, Hono, Cheerio, in-memory TTL cache |
-| **Container** | Multi-stage Dockerfile, image GHCR multi-arch (`amd64` + `arm64`) |
+| **Container** | Multi-stage Dockerfile, satu image untuk frontend + backend |
 
 ---
 
@@ -45,127 +43,11 @@ nobaranime/
 │   └── docs/API_DOCS.md
 ├── .github/workflows/deploy.yml
 ├── Dockerfile
-├── docker-compose.yml          # Deploy image GHCR
-├── docker-compose.dev.yml      # Build image lokal
+├── docker-compose.yml
+├── docker-compose.dev.yml
 ├── package.json                # Satu manifest untuk client + server
 └── bun.lock                    # Satu lockfile
 ```
-
----
-
-## 🚀 Deploy di Server (GHCR)
-
-Cara paling praktis: server hanya perlu Docker + file `docker-compose.yml`, lalu pull image dari GHCR.
-
-### 1. Prasyarat
-
-- Docker Engine
-- Docker Compose plugin (`docker compose`)
-
-### 2. Ambil project
-
-```bash
-git clone https://github.com/ridhoarmand/nobaranime.git
-cd nobaranime
-```
-
-Atau cukup copy `docker-compose.yml` ke server.
-
-### 3. Pull & jalankan
-
-```bash
-docker compose pull
-docker compose up -d
-```
-
-Cek status dan health:
-
-```bash
-docker compose ps
-curl http://localhost:8000/health
-```
-
-Buka `http://IP-SERVER:8000`.
-
-### 4. Update ke versi terbaru
-
-```bash
-docker compose pull
-docker compose up -d
-```
-
-Compose memakai `pull_policy: always`, jadi `docker compose up -d` juga akan mengambil image terbaru.
-
-### 5. Jika package GHCR masih private
-
-Login sekali di server memakai Personal Access Token dengan scope `read:packages`:
-
-```bash
-echo "$GHCR_TOKEN" | docker login ghcr.io -u ridhoarmand --password-stdin
-```
-
-Supaya server tidak perlu login, buka GitHub → **Packages** → `nobaranime` → **Package settings** → ubah visibility menjadi **Public**.
-
-### 6. Konfigurasi opsional
-
-Buat `.env` di folder yang sama dengan `docker-compose.yml`:
-
-```env
-# Port host (container selalu 8000)
-PORT=8000
-
-# Domain sumber scrape
-BASE_URL=https://otakudesu.blog
-
-# Pin versi image (opsional)
-# NOBARANIME_IMAGE=ghcr.io/ridhoarmand/nobaranime:sha-abc1234
-```
-
-Docker Compose membaca `.env` otomatis.
-
----
-
-## 🐳 Build Image Sendiri
-
-Untuk build dari source (tanpa GHCR):
-
-```bash
-docker compose -f docker-compose.dev.yml up -d --build
-```
-
-Atau manual:
-
-```bash
-docker build -t nobaranime:local .
-docker run -d --name nobaranime -p 8000:8000 nobaranime:local
-```
-
----
-
-## 📦 Publish ke GHCR (GitHub Actions)
-
-Workflow `.github/workflows/deploy.yml` otomatis build image **multi-arch** (`linux/amd64`, `linux/arm64`) dan push ke:
-
-```text
-ghcr.io/ridhoarmand/nobaranime
-```
-
-Workflow berjalan saat:
-
-- push ke branch `master`
-- push tag `v*.*.*` (misalnya `v2.0.0`)
-- manual lewat **Actions → Build & Push GHCR image → Run workflow**
-
-Tag yang dihasilkan:
-
-| Tag | Kapan |
-| :--- | :--- |
-| `latest` | push ke `master` |
-| `sha-xxxxxxx` | setiap build |
-| `master` | push ke `master` |
-| `v2.0.0`, `2.0.0` | push tag versi |
-
-Setelah workflow pertama selesai, package muncul di **GitHub → Packages**. Ubah visibility menjadi **Public** jika server tidak ingin login.
 
 ---
 
@@ -261,10 +143,9 @@ Semua endpoint tersedia di `/api/*` tanpa API key. Dokumentasi lengkap: [`server
 
 | Variable | Default | Keterangan |
 | :--- | :--- | :--- |
-| `PORT` | `8000` | Port server (di Compose: port host) |
+| `PORT` | `8000` | Port server |
 | `BASE_URL` | `https://otakudesu.blog` | Domain sumber scrape |
 | `CLIENT_DIST_PATH` | `./client/dist` | Lokasi build frontend |
-| `NOBARANIME_IMAGE` | `ghcr.io/ridhoarmand/nobaranime:latest` | Override image Compose |
 
 ---
 
