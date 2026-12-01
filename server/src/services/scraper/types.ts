@@ -58,6 +58,7 @@ export interface ScrapedStream {
   provider: string;
   quality: string;
   url: string | null;
+  direct_url: string | null;
   is_default: number;
 }
 

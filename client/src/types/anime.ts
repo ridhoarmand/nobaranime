@@ -82,6 +82,7 @@ export interface Stream {
   provider: string;
   quality: string;
   url: string;
+  direct_url?: string | null;
   is_default: number;
 }
 

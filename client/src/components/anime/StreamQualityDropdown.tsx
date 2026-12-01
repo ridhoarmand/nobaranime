@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ExternalLink, ShieldCheck } from 'lucide-react';
 import { Stream } from '../../types/anime';
 import { cn } from '../../lib/utils';
 
@@ -9,41 +9,8 @@ interface StreamQualityDropdownProps {
   onStreamSelect: (stream: Stream) => void;
 }
 
-// Providers with LOW ads (safe, minimal interruptions)
-const LOW_ADS_PROVIDERS = [
-  'mega',
-  'google drive',
-  'youtube',
-  'vimeo',
-  'dailymotion',
-];
-
-// Providers with HIGH ads (frequent popups, redirects, pre-roll ads)
-const HIGH_ADS_PROVIDERS = [
-  'vidhide',
-  'filedon',
-  'ondesu',
-  'ondesuhd',
-  'updesu',
-  'ondesu3',
-  'odstream',
-  'pdrain',
-  'streamtape',
-  'doodstream',
-  'embedsu',
-  'desufile',
-  'filedesu',
-  'gogoplay',
-  'gogohd',
-  'streamani',
-  'aniplay',
-  'aniwatch',
-  'animeembed',
-  'embedasian',
-  'playerasian',
-  'watchasian',
-  'asianembed',
-];
+const formatQuality = (stream: Stream) =>
+  stream.quality && stream.quality.toLowerCase() !== 'unknown' ? stream.quality : 'Default';
 
 export function StreamQualityDropdown({ streams, currentStream, onStreamSelect }: StreamQualityDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -71,23 +38,6 @@ export function StreamQualityDropdown({ streams, currentStream, onStreamSelect }
     return (orderMap[a] ?? 999) - (orderMap[b] ?? 999);
   });
 
-  const getAdWarningLevel = (provider: string): 'low' | 'medium' | 'high' => {
-    const providerLower = provider.toLowerCase();
-
-    // Check if it's a known low-ads provider
-    if (LOW_ADS_PROVIDERS.some(p => providerLower.includes(p))) {
-      return 'low';
-    }
-
-    // Check if it's a known high-ads provider
-    if (HIGH_ADS_PROVIDERS.some(p => providerLower.includes(p))) {
-      return 'high';
-    }
-
-    // Default to medium
-    return 'medium';
-  };
-
   return (
     <div className="relative mt-4">
       <button
@@ -99,26 +49,18 @@ export function StreamQualityDropdown({ streams, currentStream, onStreamSelect }
             <div className="flex items-center gap-2">
               <span>{currentStream.provider}</span>
               <span className="text-gray-400 font-normal ml-1">
-                ({currentStream.quality && currentStream.quality.toLowerCase() !== 'unknown' ? currentStream.quality : 'Default'})
+                ({formatQuality(currentStream)})
               </span>
-              {(() => {
-                const warningLevel = getAdWarningLevel(currentStream.provider);
-                if (warningLevel === 'low') {
-                  return (
-                    <span className="flex items-center gap-1 text-green-500 text-xs" title="Minim iklan">
-                      <ShieldCheck className="w-4 h-4" />
-                    </span>
-                  );
-                }
-                if (warningLevel === 'high') {
-                  return (
-                    <span className="flex items-center gap-1 text-amber-500 text-xs" title="Banyak iklan">
-                      <ShieldAlert className="w-4 h-4" />
-                    </span>
-                  );
-                }
-                return null;
-              })()}
+              {currentStream.direct_url ? (
+                <span className="flex items-center gap-1 text-emerald-400 text-xs font-semibold" title="Video direct, bebas iklan">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span className="hidden sm:inline">Direct</span>
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 text-amber-500 text-xs" title="Iframe mirror, iklan dari pihak ketiga">
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </span>
+              )}
             </div>
           ) : (
             'Pilih Server Video'
@@ -135,43 +77,39 @@ export function StreamQualityDropdown({ streams, currentStream, onStreamSelect }
                 {quality.toLowerCase() === 'unknown' ? 'Default Server' : quality}
               </div>
               <div className="flex flex-wrap gap-2">
-                {groupedByQuality[quality].map((stream) => {
-                  const warningLevel = getAdWarningLevel(stream.provider);
-                  return (
-                    <button
-                      key={stream.id}
-                      onClick={() => {
-                        onStreamSelect(stream);
-                        setIsOpen(false);
-                      }}
-                      className={cn(
-                        'px-3 py-1.5 rounded-lg text-xs md:text-sm transition-colors font-medium border flex-grow sm:flex-grow-0 relative',
-                        currentStream?.id === stream.id
-                          ? 'bg-red-600 border-red-500 text-white shadow-md'
-                          : 'bg-black/50 border-white/5 text-gray-300 hover:bg-white/10 hover:text-white',
+                {groupedByQuality[quality].map((stream) => (
+                  <button
+                    key={stream.id}
+                    onClick={() => {
+                      onStreamSelect(stream);
+                      setIsOpen(false);
+                    }}
+                    className={cn(
+                      'px-3 py-1.5 rounded-lg text-xs md:text-sm transition-colors font-medium border flex-grow sm:flex-grow-0 relative',
+                      currentStream?.id === stream.id
+                        ? 'bg-red-600 border-red-500 text-white shadow-md'
+                        : 'bg-black/50 border-white/5 text-gray-300 hover:bg-white/10 hover:text-white',
+                    )}
+                  >
+                    <div className="flex items-center gap-1">
+                      <span>{stream.provider}</span>
+                      {stream.direct_url ? (
+                        <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <ExternalLink className="w-3 h-3 text-amber-500" />
                       )}
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>{stream.provider}</span>
-                        {warningLevel === 'low' && (
-                          <ShieldCheck className="w-3 h-3 text-green-500" />
-                        )}
-                        {warningLevel === 'high' && (
-                          <ShieldAlert className="w-3 h-3 text-amber-500" />
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                    </div>
+                  </button>
+                ))}
               </div>
             </div>
           ))}
-          
+
           {/* Info footer */}
           <div className="px-4 py-2 bg-zinc-950/50 border-t border-white/5">
             <p className="text-[10px] text-gray-500 flex items-center gap-1">
-              <ShieldAlert className="w-3 h-3" />
-              Iklan berasal dari player pihak ketiga. Gunakan uBlock Origin untuk blokir iklan.
+              <ShieldCheck className="w-3 h-3 text-emerald-400" />
+              Server bertanda hijau diputar sebagai video direct tanpa iklan. Mirror iframe membawa iklan dari pihak ketiga.
             </p>
           </div>
         </div>

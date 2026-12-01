@@ -20,6 +20,66 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const MIRROR_CONCURRENCY = 5;
 const AJAX_TIMEOUT_MS = 3000;
+const DIRECT_VIDEO_TIMEOUT_MS = 4000;
+const DIRECT_VIDEO_HOSTS = ['desustream.net', 'desustream.info', 'desustream.me', 'desustream.com'];
+const DIRECT_VIDEO_PATTERNS = [
+  /<video[^>]+src=["']([^"']+)["']/gi,
+  /<source[^>]+src=["']([^"']+)["']/gi,
+  /\bfile\s*:\s*["']([^"']+)["']/gi,
+  /\b(?:videoUrl|video_url|videoURL)\s*[=:]\s*["']([^"']+)["']/gi,
+];
+
+const normalizeEmbeddedUrl = (value: string): string => {
+  const decoded = value
+    .replace(/&amp;/g, '&')
+    .replace(/&#0*38;/g, '&')
+    .replace(/\\\//g, '/')
+    .trim();
+
+  return decoded.startsWith('//') ? `https:${decoded}` : decoded;
+};
+
+const extractDirectVideoUrl = (html: string): string | null => {
+  const candidates: string[] = [];
+
+  for (const pattern of DIRECT_VIDEO_PATTERNS) {
+    for (const match of html.matchAll(pattern)) {
+      candidates.push(match[1]);
+    }
+  }
+
+  for (const raw of candidates) {
+    const url = normalizeEmbeddedUrl(raw);
+    if (!/^https?:\/\//i.test(url)) continue;
+    if (!/\.(mp4|webm)(?:[?#]|$)/i.test(url) && !/videoplayback/i.test(url)) continue;
+    return url;
+  }
+
+  return null;
+};
+
+const resolveDirectVideoUrl = async (embedUrl: string, referer: string): Promise<string | null> => {
+  try {
+    const hostname = new URL(embedUrl).hostname.toLowerCase();
+    const isSupported = DIRECT_VIDEO_HOSTS.some(
+      (host) => hostname === host || hostname.endsWith(`.${host}`),
+    );
+    if (!isSupported) return null;
+
+    const response = await fetch(embedUrl, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Referer: referer,
+      },
+      signal: AbortSignal.timeout(DIRECT_VIDEO_TIMEOUT_MS),
+    });
+
+    if (!response.ok) return null;
+    return extractDirectVideoUrl(await response.text());
+  } catch {
+    return null;
+  }
+};
 
 const mapLimit = async <T>(items: T[], limit: number, fn: (item: T) => Promise<void>) => {
   let index = 0;
@@ -69,6 +129,7 @@ export const scrapeEpisodePage = async (endpointStr: string): Promise<ScrapedEpi
         provider: 'Default',
         quality: 'Unknown',
         url: streamLink,
+        direct_url: null,
         is_default: 1,
       });
     }
@@ -169,6 +230,7 @@ export const scrapeEpisodePage = async (endpointStr: string): Promise<ScrapedEpi
           provider,
           quality,
           url: finalUrl && finalUrl !== '#' && !finalUrl.startsWith('javascript') ? finalUrl : null,
+          direct_url: null,
           is_default: 0,
         });
       }
@@ -197,6 +259,20 @@ export const scrapeEpisodePage = async (endpointStr: string): Promise<ScrapedEpi
     }
 
     await mapLimit(mirrorTasks, MIRROR_CONCURRENCY, ({ a, quality }) => processMirrorLink(a, quality));
+
+    const directCache = new Map<string, Promise<string | null>>();
+    await mapLimit(streams, MIRROR_CONCURRENCY, async (stream) => {
+      if (!stream.url) return;
+
+      const absoluteUrl = stream.url.startsWith('//') ? `https:${stream.url}` : stream.url;
+      if (!/^https?:\/\//i.test(absoluteUrl)) return;
+
+      if (!directCache.has(absoluteUrl)) {
+        directCache.set(absoluteUrl, resolveDirectVideoUrl(absoluteUrl, `${baseUrl}/`));
+      }
+
+      stream.direct_url = await directCache.get(absoluteUrl)!;
+    });
 
     let epCredit: string | null = null;
     let epEncoder: string | null = null;
