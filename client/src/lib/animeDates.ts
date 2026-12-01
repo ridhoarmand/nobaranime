@@ -1,12 +1,14 @@
 import type { Anime } from '../types/anime';
 
+const FALLBACK_GROUP_LABEL = 'MUNGKIN KAMU SUKA';
+
 const GROUP_ORDER = [
   'MINGGU INI',
   '1 MINGGU LALU',
   '2 MINGGU LALU',
   '3 MINGGU LALU',
   '4+ MINGGU LALU',
-  'PENDING',
+  FALLBACK_GROUP_LABEL,
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -58,7 +60,7 @@ export const groupAnimeByReleaseWeek = (animes: Anime[]): AnimeReleaseGroup[] =>
 
   for (const anime of animes) {
     const date = parseReleaseDate(getAnimeReleaseDate(anime));
-    let label = 'PENDING';
+    let label = FALLBACK_GROUP_LABEL;
 
     if (date) {
       date.setHours(0, 0, 0, 0);
