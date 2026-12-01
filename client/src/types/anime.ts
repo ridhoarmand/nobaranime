@@ -116,7 +116,13 @@ export interface ScheduleAnime {
   title: string;
   endpoint: string;
   thumb?: string | null;
+  status?: 'Ongoing' | 'Completed';
+  score?: number | null;
+  type?: string | null;
   total_episodes?: number | null;
   total_eps?: number | null;
   available_eps?: number | null;
+  last_episode_number?: number | null;
+  last_episode_date?: string | null;
+  broadcast_day?: string | null;
 }

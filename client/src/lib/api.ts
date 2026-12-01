@@ -19,7 +19,18 @@ export class AnimeApi {
     });
 
     if (!res.ok) {
-      throw new Error(`Anime API Error: ${res.status} ${res.statusText}`);
+      let message = `Anime API Error: ${res.status} ${res.statusText}`;
+
+      try {
+        const errorData = await res.json();
+        if (typeof errorData?.message === 'string' && errorData.message.trim()) {
+          message = errorData.message;
+        }
+      } catch {
+        // Keep the HTTP status message when the response body is not JSON.
+      }
+
+      throw new Error(message);
     }
 
     const data = await res.json();
@@ -68,8 +79,8 @@ export class AnimeApi {
     return this.fetch<AnimeResponse<Episode>>(`/episode/${slug}`);
   }
 
-  static async getSchedule() {
-    return this.fetch<AnimeResponse<Schedule>>(`/schedule`);
+  static async getSchedule(refresh = false) {
+    return this.fetch<AnimeResponse<Schedule>>(`/schedule${refresh ? '?refresh=1' : ''}`);
   }
 
   static async getGenres() {

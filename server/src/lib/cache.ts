@@ -7,6 +7,7 @@ interface CacheEntry {
 const MAX_ENTRIES = 500;
 const store = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<unknown>>();
+const generations = new Map<string, number>();
 
 export const TTL = {
   LIST: 5 * 60 * 1000,
@@ -49,9 +50,17 @@ export async function cached<T>(
     return pending as Promise<T>;
   }
 
+  const generation = (generations.get(key) ?? 0) + 1;
+  generations.set(key, generation);
+
   const promise = (async () => {
     try {
       const data = await fetcher();
+
+      if (generations.get(key) !== generation) {
+        return data;
+      }
+
       const storedAt = Date.now();
       store.delete(key);
       store.set(key, {
@@ -68,7 +77,10 @@ export async function cached<T>(
       }
       throw error;
     } finally {
-      inflight.delete(key);
+      if (generations.get(key) === generation) {
+        inflight.delete(key);
+        generations.delete(key);
+      }
     }
   })();
 
@@ -76,13 +88,32 @@ export async function cached<T>(
   return promise;
 }
 
+export async function refreshCache<T>(
+  key: string,
+  ttlMs: number,
+  fetcher: () => Promise<T>,
+  staleMs = STALE_MS,
+): Promise<T> {
+  store.delete(key);
+  inflight.delete(key);
+  return cached(key, ttlMs, fetcher, staleMs);
+}
+
 export const invalidateCache = (prefix: string) => {
-  for (const key of store.keys()) {
+  for (const key of [...store.keys()]) {
     if (key.startsWith(prefix)) store.delete(key);
+  }
+
+  // Requests already in flight must not repopulate the cache after this point.
+  for (const key of [...inflight.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    inflight.delete(key);
+    generations.set(key, (generations.get(key) ?? 0) + 1);
   }
 };
 
 export const clearCache = () => {
   store.clear();
   inflight.clear();
+  generations.clear();
 };

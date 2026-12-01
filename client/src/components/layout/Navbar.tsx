@@ -77,7 +77,6 @@ export function Navbar() {
 
   const navItems = [
     { href: '/', label: 'Home' },
-    { href: '/ongoing', label: 'Ongoing' },
     { href: '/completed', label: 'Completed' },
     { href: '/schedule', label: 'Schedule' },
     { href: '/list', label: 'A-Z List' },

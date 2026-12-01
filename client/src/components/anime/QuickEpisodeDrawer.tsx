@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { List, Search, X } from 'lucide-react';
+import { Check, List, Search, X } from 'lucide-react';
 import { Episode } from '../../types/anime';
 
 interface QuickEpisodeDrawerProps {
@@ -74,7 +74,7 @@ export function QuickEpisodeDrawer({
                       onClose();
                       if (slug) navigate(`/anime/${slug}/${ep.endpoint}`);
                     }}
-                    className={`p-2.5 rounded-xl border text-center font-bold text-xs transition flex flex-col items-center justify-center gap-1 ${
+                    className={`relative p-2.5 rounded-xl border text-center font-bold text-xs transition flex flex-col items-center justify-center gap-1 ${
                       isCurrent
                         ? 'bg-red-600 text-white border-red-500 shadow-lg shadow-red-900/40 ring-2 ring-red-400'
                         : isWatched
@@ -82,6 +82,9 @@ export function QuickEpisodeDrawer({
                         : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:bg-zinc-800 hover:text-white'
                     }`}
                   >
+                    {isWatched && (
+                      <Check className="absolute right-1 top-1 h-3 w-3 text-emerald-400" />
+                    )}
                     <span className="text-[10px] opacity-75 font-normal">Ep</span>
                     <span className="text-sm sm:text-base font-black">{epNum}</span>
                   </button>

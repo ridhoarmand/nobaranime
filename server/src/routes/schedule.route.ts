@@ -7,7 +7,8 @@ export const scheduleRoute = new Hono();
 // ── GET /schedule ──
 scheduleRoute.get('/schedule', async (c) => {
   try {
-    const schedule = await getSchedule();
+    const refresh = ['1', 'true', 'yes'].includes((c.req.query('refresh') || '').toLowerCase());
+    const schedule = await getSchedule(refresh);
     return jsonOk(c, schedule);
   } catch (error: any) {
     return jsonError(c, error, 'Gagal mengambil jadwal rilis');

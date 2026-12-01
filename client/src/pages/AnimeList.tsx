@@ -1,4 +1,4 @@
-import { useState } from 'react';import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { AnimeListingPage } from '../components/anime/AnimeListingPage';
 import { AnimeApi } from '../lib/api';
 import { ListFilter } from 'lucide-react';
@@ -6,11 +6,6 @@ import { ListFilter } from 'lucide-react';
 export function AnimeList() {
   const [initial, setInitial] = useState('A');
   const alphabets = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')];
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['anime-list', initial, 1],
-    queryFn: () => AnimeApi.getAnimeList(1, initial),
-  });
 
   const handleInitialChange = (letter: string) => {
     setInitial(letter);
@@ -37,13 +32,13 @@ export function AnimeList() {
           ))}
         </div>
 
-        {isLoading ? (
-          <div className="flex justify-center py-20">
-            <div className="w-12 h-12 border-4 border-red-600 border-t-transparent rounded-full animate-spin" />
-          </div>
-        ) : (
-          <AnimeListingPage key={initial} title={`Anime Starting with "${initial}"`} initialData={data?.data || []} fetchMore={async (page) => AnimeApi.getAnimeList(page, initial)} />
-        )}
+        <AnimeListingPage
+          key={initial}
+          title={`Anime Starting with "${initial}"`}
+          queryKey={['anime-list', initial]}
+          fetchPage={(page) => AnimeApi.getAnimeList(page, initial)}
+          sortByDate={false}
+        />
       </div>
     </main>
   );

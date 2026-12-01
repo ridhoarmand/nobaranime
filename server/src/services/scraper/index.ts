@@ -1,4 +1,4 @@
-import { cached, invalidateCache, TTL } from '../../lib/cache.js';
+import { cached, invalidateCache, refreshCache, TTL } from '../../lib/cache.js';
 import { scrapeAnimeDetail } from './anime.scraper.js';
 import { scrapeBatchPage, scrapeEpisodePage } from './episode.scraper.js';
 import { scrapeGenreAnime, scrapeGenreList } from './genre.scraper.js';
@@ -55,38 +55,40 @@ export const getAnimeDirectory = (): Promise<ScrapedAnimeItem[]> =>
 export const getAnimeDetail = (endpoint: string): Promise<ScrapedAnimeItem | null> =>
   cached(`anime:${endpoint}`, TTL.DETAIL, () => scrapeAnimeDetail(endpoint));
 
+const loadEpisodeDetail = async (endpoint: string): Promise<ScrapedEpisodeDetail | null> => {
+  const episode = await scrapeEpisodePage(endpoint);
+  if (!episode) return null;
+
+  let anime: ScrapedAnimeItem | null = null;
+  if (episode.parent_endpoint) {
+    anime = await getAnimeDetail(episode.parent_endpoint).catch(() => null);
+  }
+
+  let prev_episode: string | null = null;
+  let next_episode: string | null = null;
+  let date = episode.date;
+
+  if (anime?.episodes) {
+    const index = anime.episodes.findIndex((item) => item.endpoint === endpoint);
+    if (index >= 0) {
+      date = anime.episodes[index].date ?? date;
+      if (index > 0) prev_episode = anime.episodes[index - 1].endpoint;
+      if (index < anime.episodes.length - 1) next_episode = anime.episodes[index + 1].endpoint;
+    }
+  }
+
+  return {
+    ...episode,
+    anime_id: anime?.id ?? 0,
+    date,
+    anime: anime ? summarizeAnime(anime) : null,
+    prev_episode,
+    next_episode,
+  };
+};
+
 export const getEpisodeDetail = (endpoint: string): Promise<ScrapedEpisodeDetail | null> =>
-  cached(`episode:${endpoint}`, TTL.EPISODE, async () => {
-    const episode = await scrapeEpisodePage(endpoint);
-    if (!episode) return null;
-
-    let anime: ScrapedAnimeItem | null = null;
-    if (episode.parent_endpoint) {
-      anime = await getAnimeDetail(episode.parent_endpoint).catch(() => null);
-    }
-
-    let prev_episode: string | null = null;
-    let next_episode: string | null = null;
-    let date = episode.date;
-
-    if (anime?.episodes) {
-      const index = anime.episodes.findIndex((item) => item.endpoint === endpoint);
-      if (index >= 0) {
-        date = anime.episodes[index].date ?? date;
-        if (index > 0) prev_episode = anime.episodes[index - 1].endpoint;
-        if (index < anime.episodes.length - 1) next_episode = anime.episodes[index + 1].endpoint;
-      }
-    }
-
-    return {
-      ...episode,
-      anime_id: anime?.id ?? 0,
-      date,
-      anime: anime ? summarizeAnime(anime) : null,
-      prev_episode,
-      next_episode,
-    };
-  });
+  cached(`episode:${endpoint}`, TTL.EPISODE, () => loadEpisodeDetail(endpoint));
 
 export const getBatchDetail = (endpoint: string): Promise<ScrapedBatchDetail | null> =>
   cached(`batch:${endpoint}`, TTL.BATCH, async () => {
@@ -111,23 +113,45 @@ export const getGenres = (): Promise<ScrapedGenre[]> =>
 export const getGenreAnime = (name: string, page = 1): Promise<ScrapedListResult> =>
   cached(`genre:${name.toLowerCase()}:${page}`, TTL.LIST, () => scrapeGenreAnime(name, page));
 
-export const getSchedule = (): Promise<ScrapedSchedule> =>
-  cached('schedule', TTL.SCHEDULE, scrapeSchedule);
+export const getSchedule = async (refresh = false): Promise<ScrapedSchedule> => {
+  if (refresh) invalidateCache('schedule');
+
+  const schedule = await cached('schedule', TTL.SCHEDULE, scrapeSchedule);
+  const hasItems = Object.values(schedule).some((items) => items.length > 0);
+
+  if (!hasItems) {
+    invalidateCache('schedule');
+    throw new Error('Jadwal rilis tidak tersedia dari sumber');
+  }
+
+  return schedule;
+};
 
 export const getSearch = (query: string, limit = 50): Promise<ScrapedAnimeItem[]> =>
   cached(`search:${query.toLowerCase()}:${limit}`, TTL.SEARCH, () => searchAnime(query, limit));
 
 export const syncAnime = async (endpoint: string) => {
-  invalidateCache(`anime:${endpoint}`);
-  invalidateCache('latest:');
-  invalidateCache('ongoing:');
-  invalidateCache('completed:');
-  return getAnimeDetail(endpoint);
+  const data = await refreshCache(`anime:${endpoint}`, TTL.DETAIL, () => scrapeAnimeDetail(endpoint));
+
+  if (data) {
+    invalidateCache('ongoing:');
+    invalidateCache('completed:');
+    invalidateCache('schedule');
+    invalidateCache('search:');
+    invalidateCache('directory');
+  }
+
+  return data;
 };
 
 export const syncEpisode = async (endpoint: string) => {
-  invalidateCache(`episode:${endpoint}`);
-  return getEpisodeDetail(endpoint);
+  const data = await refreshCache(`episode:${endpoint}`, TTL.EPISODE, () => loadEpisodeDetail(endpoint));
+
+  if (data?.parent_endpoint) {
+    invalidateCache(`anime:${data.parent_endpoint}`);
+  }
+
+  return data;
 };
 
 export const ScraperService = {

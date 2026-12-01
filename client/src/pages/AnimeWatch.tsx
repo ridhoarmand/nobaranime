@@ -15,7 +15,7 @@ export function AnimeWatch() {
   const { updateWatchProgress, getWatchedEpisodesForAnime } = useWatchHistory();
   const [showEpisodeSelector, setShowEpisodeSelector] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [syncFeedback, setSyncFeedback] = useState('');
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'info' | 'success' | 'error'; text: string } | null>(null);
 
   const {
     data: response,
@@ -38,16 +38,21 @@ export function AnimeWatch() {
   const handleSyncEpisode = async () => {
     if (!episode || isSyncing) return;
     setIsSyncing(true);
-    setSyncFeedback('Refreshed link Otakudesu...');
+    setSyncFeedback({ type: 'info', text: 'Refreshed link Otakudesu...' });
+
     try {
-      await AnimeApi.syncEpisode(episode);
-      await queryClient.invalidateQueries({ queryKey: ['episode', episode] });
-      setSyncFeedback('Link episode diperbarui!');
-    } catch {
-      setSyncFeedback('Gagal sinkronisasi link.');
+      const result = await AnimeApi.syncEpisode(episode);
+      if (result.data) {
+        queryClient.setQueryData(['episode', episode], result);
+      }
+      await queryClient.invalidateQueries({ queryKey: ['anime', slug] });
+      setSyncFeedback({ type: 'success', text: result.message || 'Link episode diperbarui!' });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Gagal sinkronisasi link.';
+      setSyncFeedback({ type: 'error', text: message });
     } finally {
       setIsSyncing(false);
-      setTimeout(() => setSyncFeedback(''), 4000);
+      setTimeout(() => setSyncFeedback(null), 6000);
     }
   };
 
@@ -136,8 +141,16 @@ export function AnimeWatch() {
         </div>
 
         {syncFeedback && (
-          <div className="mb-4 text-xs font-semibold text-red-400 bg-red-950/40 border border-red-900/40 px-3 py-1.5 rounded-lg inline-block">
-            {syncFeedback}
+          <div
+            className={`mb-4 text-xs font-semibold border px-3 py-1.5 rounded-lg inline-block ${
+              syncFeedback.type === 'success'
+                ? 'text-emerald-300 bg-emerald-950/40 border-emerald-900/40'
+                : syncFeedback.type === 'error'
+                  ? 'text-red-300 bg-red-950/40 border-red-900/40'
+                  : 'text-amber-200 bg-amber-950/40 border-amber-900/40'
+            }`}
+          >
+            {syncFeedback.text}
           </div>
         )}
 

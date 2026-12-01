@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, Link } from 'react-router-dom';
 import { ResolutionDownloadDropdown } from '../components/anime/ResolutionDownloadDropdown';
 import { AnimeApi } from '../lib/api';
-import { Play, Calendar, Star, Info, Hash, Clock, MonitorPlay, Download, Tv, Check, Circle, Heart, Bell, RefreshCw, Search as SearchIcon, ArrowUpDown, Film, Building2, Sparkles } from 'lucide-react';
+import { Play, Calendar, Star, Info, Hash, Clock, MonitorPlay, Download, Tv, CheckCircle2, Circle, Heart, Bell, RefreshCw, Search as SearchIcon, ArrowUpDown, Film, Building2, Sparkles } from 'lucide-react';
 import { ImageWithFallback } from '../components/ImageWithFallback';
 import { useWatchHistory } from '../hooks/useWatchHistory';
 import { useAnimePreferences } from '../hooks/useAnimePreferences';
@@ -46,12 +46,12 @@ export function AnimeDetail() {
   const queryClient = useQueryClient();
   const [isSynopsisExpanded, setIsSynopsisExpanded] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [syncFeedback, setSyncFeedback] = useState('');
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'info' | 'success' | 'error'; text: string } | null>(null);
   const [episodeSearchQuery, setEpisodeSearchQuery] = useState('');
   const [episodeSortOrder, setEpisodeSortOrder] = useState<'asc' | 'desc'>('asc');
 
-  const { getWatchedEpisodesForAnime, getEpisodeProgress, getLatestWatchedForAnime } = useWatchHistory();
-  const { isFollowed, isLiked, toggleFollow, toggleLike, isLoaded } = useAnimePreferences();
+  const { getWatchedEpisodesForAnime, getEpisodeProgress, getLatestWatchedForAnime, toggleEpisodeWatched } = useWatchHistory();
+  const { isFollowed, isLiked, toggleFollow, toggleLike, updatePreferenceMetadata, isLoaded } = useAnimePreferences();
   const {
     data: response,
     isLoading,
@@ -66,16 +66,35 @@ export function AnimeDetail() {
   const handleSyncData = async () => {
     if (!slug || isSyncing) return;
     setIsSyncing(true);
-    setSyncFeedback('Menyinkronkan data dari Otakudesu...');
+    setSyncFeedback({ type: 'info', text: 'Menyinkronkan data dari Otakudesu...' });
+
     try {
-      await AnimeApi.syncAnime(slug);
-      await queryClient.invalidateQueries({ queryKey: ['anime', slug] });
-      setSyncFeedback('Data berhasil diperbarui!');
-    } catch {
-      setSyncFeedback('Gagal sinkronisasi. Coba beberapa saat lagi.');
+      const result = await AnimeApi.syncAnime(slug);
+
+      if (result.data) {
+        queryClient.setQueryData(['anime', slug], result);
+        updatePreferenceMetadata(slug, {
+          title: result.data.title,
+          thumb: result.data.thumb,
+          status: result.data.status,
+        });
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['latest-episodes'] }),
+        queryClient.invalidateQueries({ queryKey: ['completed'] }),
+        queryClient.invalidateQueries({ queryKey: ['schedule'] }),
+        queryClient.invalidateQueries({ queryKey: ['genre'] }),
+        queryClient.invalidateQueries({ queryKey: ['anime-list'] }),
+      ]);
+
+      setSyncFeedback({ type: 'success', text: result.message || 'Data berhasil diperbarui!' });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Gagal sinkronisasi. Coba beberapa saat lagi.';
+      setSyncFeedback({ type: 'error', text: message });
     } finally {
       setIsSyncing(false);
-      setTimeout(() => setSyncFeedback(''), 4000);
+      setTimeout(() => setSyncFeedback(null), 6000);
     }
   };
 
@@ -105,6 +124,7 @@ export function AnimeDetail() {
   const followed = slug ? isFollowed(slug) : false;
   const liked = slug ? isLiked(slug) : false;
   const watchedEpisodeNumbers = slug ? getWatchedEpisodesForAnime(slug) : [];
+  const watchedEpisodeSet = new Set(watchedEpisodeNumbers);
   const latestWatchedEpisode = watchedEpisodeNumbers.length > 0 ? Math.max(...watchedEpisodeNumbers) : 0;
   const latestProgressEntry = slug ? getLatestWatchedForAnime(slug) : null;
 
@@ -116,7 +136,10 @@ export function AnimeDetail() {
 
   const latestAvailableEpisodeNumber = Number(latestEpisodeEntry?.episode_number || 0);
   const hasNewEpisodeSuggestion = latestAvailableEpisodeNumber > 0 && latestAvailableEpisodeNumber > latestWatchedEpisode;
-  const shouldResumeCurrentEpisode = !!latestProgressEntry && !latestProgressEntry.completed;
+  const shouldResumeCurrentEpisode =
+    !!latestProgressEntry?.episodeSlug &&
+    latestProgressEntry.episodeSlug !== slug &&
+    !latestProgressEntry.completed;
 
   return (
     <main className="bg-black text-white min-h-screen pb-20">
@@ -171,7 +194,7 @@ export function AnimeDetail() {
                   <>
                     <button
                       type="button"
-                      onClick={() => slug && toggleFollow({ slug, title: data.title, thumb: data.thumb })}
+                      onClick={() => slug && toggleFollow({ slug, title: data.title, thumb: data.thumb, status: data.status })}
                       className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs md:text-sm font-semibold transition-colors ${followed ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/25' : 'border-white/15 bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800'}`}
                     >
                       <Bell className="w-3.5 h-3.5" />
@@ -180,7 +203,7 @@ export function AnimeDetail() {
 
                     <button
                       type="button"
-                      onClick={() => slug && toggleLike({ slug, title: data.title, thumb: data.thumb })}
+                      onClick={() => slug && toggleLike({ slug, title: data.title, thumb: data.thumb, status: data.status })}
                       className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs md:text-sm font-semibold transition-colors ${liked ? 'border-rose-500/60 bg-rose-500/20 text-rose-200 hover:bg-rose-500/25' : 'border-white/15 bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800'}`}
                     >
                       <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
@@ -191,8 +214,16 @@ export function AnimeDetail() {
               </div>
 
               {syncFeedback && (
-                <div className="mt-2 text-xs font-semibold text-red-400 bg-red-950/40 border border-red-900/40 px-3 py-1.5 rounded-lg inline-block">
-                  {syncFeedback}
+                <div
+                  className={`mt-2 text-xs font-semibold border px-3 py-1.5 rounded-lg inline-block ${
+                    syncFeedback.type === 'success'
+                      ? 'text-emerald-300 bg-emerald-950/40 border-emerald-900/40'
+                      : syncFeedback.type === 'error'
+                        ? 'text-red-300 bg-red-950/40 border-red-900/40'
+                        : 'text-amber-200 bg-amber-950/40 border-amber-900/40'
+                  }`}
+                >
+                  {syncFeedback.text}
                 </div>
               )}
 
@@ -344,6 +375,22 @@ export function AnimeDetail() {
                 </Link>
               )}
 
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10px] text-zinc-400 md:text-xs">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-green-500" />
+                  Sudah ditonton
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                  Sedang ditonton
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-zinc-600" />
+                  Belum ditonton
+                </span>
+                <span className="text-zinc-500">Klik ikon centang untuk menandai manual.</span>
+              </div>
+
               <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
                 {([...(data.episodes || [])])
                   .filter((ep) => {
@@ -358,45 +405,99 @@ export function AnimeDetail() {
                   })
                   .map((ep) => {
                     const epNumber = ep.title.match(/Episode\s+(\d+)/i)?.[1] || ep.episode_number;
-                    const episodeNum = Number(epNumber);
-                    const allWatchedEps = slug ? getWatchedEpisodesForAnime(slug) : [];
-                    const watched = allWatchedEps.includes(episodeNum);
-                    const progressEntry = slug ? getEpisodeProgress(slug) : null;
-                    const inProgress = !!progressEntry && 
-                      !progressEntry.completed && 
-                      progressEntry.progressPercent > 0 &&
-                      (progressEntry.episodeSlug === ep.endpoint || Number(progressEntry.episodeNumber) === episodeNum);
+                    const episodeNum = Number(epNumber) || 0;
+                    const progressEntry = slug ? getEpisodeProgress(slug, ep.endpoint, episodeNum) : null;
+                    const watched = watchedEpisodeSet.has(episodeNum) || !!progressEntry?.completed;
+                    const inProgress =
+                      !!progressEntry &&
+                      !progressEntry.completed &&
+                      progressEntry.progressPercent > 0;
+
                     return (
-                      <Link
+                      <div
                         key={ep.id}
-                        to={`/anime/${slug}/${ep.endpoint}`}
-                        className={`group relative bg-zinc-900 hover:bg-zinc-800 rounded-lg p-2 md:p-3 border transition-all flex flex-col justify-between h-full text-center md:text-left ${watched ? 'border-green-500/50 hover:border-green-500/80 bg-green-900/10' : inProgress ? 'border-amber-500/50 hover:border-amber-400/80 bg-amber-900/10' : 'border-white/5 hover:border-red-500/50'}`}
+                        className={`group relative rounded-lg border transition-all ${
+                          watched
+                            ? 'border-green-500/50 bg-green-900/10 hover:border-green-500/80'
+                            : inProgress
+                              ? 'border-amber-500/50 bg-amber-900/10 hover:border-amber-400/80'
+                              : 'border-white/5 hover:border-red-500/50'
+                        }`}
                       >
-                        {watched && (
-                          <div className="absolute top-1 right-1 md:top-2 md:right-2">
-                            <Check className="w-3 h-3 md:w-4 md:h-4 text-green-500" />
+                        <Link
+                          to={`/anime/${slug}/${ep.endpoint}`}
+                          className="flex h-full flex-col justify-between rounded-lg p-2 text-center transition-colors hover:bg-zinc-800 md:p-3 md:text-left"
+                        >
+                          <div className="mb-1 flex w-full items-center justify-between gap-1 pr-5 md:mb-2">
+                            <div
+                              className={`hidden text-[9px] uppercase tracking-widest md:block ${
+                                watched ? 'text-green-500/70' : inProgress ? 'text-amber-300/70' : 'text-gray-500'
+                              }`}
+                            >
+                              Episode
+                            </div>
                           </div>
-                        )}
-                        {!watched && inProgress && (
-                          <div className="absolute top-1 right-1 md:top-2 md:right-2 flex items-center gap-1">
-                            <Circle className="w-2.5 h-2.5 md:w-3 md:h-3 text-amber-400 fill-current" />
-                            <span className="text-[8px] md:text-[9px] text-amber-300 font-semibold">{Math.round(progressEntry.progressPercent)}%</span>
+                          <div
+                            className={`mb-0.5 text-base font-black leading-none transition-colors sm:text-lg md:text-2xl ${
+                              watched
+                                ? 'text-green-500 group-hover:text-green-400'
+                                : inProgress
+                                  ? 'text-amber-300 group-hover:text-amber-200'
+                                  : 'text-white group-hover:text-red-500'
+                            }`}
+                          >
+                            <span
+                              className={`mr-1 text-[10px] font-normal md:hidden ${
+                                watched ? 'text-green-500/70' : inProgress ? 'text-amber-300/70' : 'text-gray-500'
+                              }`}
+                            >
+                              Ep
+                            </span>
+                            {epNumber}
                           </div>
-                        )}
-                        <div className="flex flex-col md:flex-row md:justify-between items-center md:items-start mb-1 md:mb-2 w-full gap-1">
-                          <div className={`text-[9px] md:text-[10px] uppercase tracking-widest hidden md:block ${watched ? 'text-green-500/70' : 'text-gray-500'}`}>Episode</div>
-                          <div className="opacity-0 group-hover:opacity-100 transition-opacity hidden md:block">
-                            <Play className="w-3.5 h-3.5 text-red-500 fill-current" />
+                          <div className="mt-1 flex w-full items-center justify-between gap-1 text-[8px] md:mt-2 md:text-[10px]">
+                            <span
+                              className={`truncate ${
+                                watched ? 'text-green-500/50' : inProgress ? 'text-amber-300/70' : 'text-gray-400'
+                              }`}
+                            >
+                              {ep.date?.split(' ')[0]}
+                            </span>
+                            {inProgress && progressEntry && (
+                              <span className="shrink-0 font-semibold text-amber-300">
+                                {Math.round(progressEntry.progressPercent)}%
+                              </span>
+                            )}
                           </div>
-                        </div>
-                        <div className={`text-base sm:text-lg md:text-2xl font-black transition-colors mb-0.5 leading-none ${watched ? 'text-green-500 group-hover:text-green-400' : inProgress ? 'text-amber-300 group-hover:text-amber-200' : 'text-white group-hover:text-red-500'}`}>
-                          <span className={`md:hidden text-[10px] font-normal mr-1 ${watched ? 'text-green-500/70' : inProgress ? 'text-amber-300/70' : 'text-gray-500'}`}>Ep</span>
-                          {epNumber}
-                        </div>
-                        <div className={`mt-1 md:mt-2 text-[8px] md:text-[10px] truncate w-full ${watched ? 'text-green-500/50' : inProgress ? 'text-amber-300/70' : 'text-gray-400'}`}>
-                          {ep.date?.split(' ')[0]}
-                        </div>
-                      </Link>
+                        </Link>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            slug &&
+                            toggleEpisodeWatched({
+                              animeSlug: slug,
+                              animeTitle: data.title,
+                              animeThumb: data.thumb,
+                              episodeNumber: episodeNum,
+                              episodeSlug: ep.endpoint,
+                            })
+                          }
+                          title={watched ? 'Tandai belum ditonton' : 'Tandai sudah ditonton'}
+                          aria-label={watched ? 'Tandai belum ditonton' : 'Tandai sudah ditonton'}
+                          className="absolute right-1 top-1 z-10 rounded-full p-1 transition-colors hover:bg-black/40 md:right-2 md:top-2"
+                        >
+                          {watched ? (
+                            <CheckCircle2 className="h-4 w-4 text-green-500" />
+                          ) : (
+                            <Circle
+                              className={`h-3.5 w-3.5 ${
+                                inProgress ? 'text-amber-400' : 'text-zinc-600 group-hover:text-zinc-300'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      </div>
                     );
                   })}
               </div>

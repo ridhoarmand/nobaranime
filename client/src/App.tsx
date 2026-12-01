@@ -1,6 +1,6 @@
 import { Component, ReactNode, lazy, Suspense } from 'react';
 import type { ErrorInfo } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Layout } from './components/layout/Layout';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
@@ -50,7 +50,6 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
 }
 
 const Home = lazy(() => import('./pages/Home').then(m => ({ default: m.Home })));
-const Ongoing = lazy(() => import('./pages/Ongoing').then(m => ({ default: m.Ongoing })));
 const Completed = lazy(() => import('./pages/Completed').then(m => ({ default: m.Completed })));
 const Schedule = lazy(() => import('./pages/Schedule').then(m => ({ default: m.Schedule })));
 const Search = lazy(() => import('./pages/Search').then(m => ({ default: m.Search })));
@@ -88,7 +87,7 @@ function App() {
             <Routes>
               <Route path="/" element={<Layout />}>
                 <Route index element={<Home />} />
-                <Route path="ongoing" element={<Ongoing />} />
+                <Route path="ongoing" element={<Navigate to="/" replace />} />
                 <Route path="completed" element={<Completed />} />
                 <Route path="schedule" element={<Schedule />} />
                 <Route path="search" element={<Search />} />
