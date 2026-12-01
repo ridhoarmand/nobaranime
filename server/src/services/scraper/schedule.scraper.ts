@@ -8,6 +8,8 @@ import type { ScrapedAnimeItem, ScrapedSchedule } from './types.js';
 const DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu', 'Random'];
 const DAY_BY_LOWER = new Map(DAYS.map((day) => [day.toLowerCase(), day]));
 const MAX_ENRICH_PAGES = 8;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const STALE_AFTER_DAYS = 21;
 
 const createEmptySchedule = (): ScrapedSchedule =>
   Object.fromEntries(DAYS.map((day) => [day, []])) as ScrapedSchedule;
@@ -21,6 +23,34 @@ const normalizeDay = (raw: string): string | null => {
 
 const countItems = (schedule: ScrapedSchedule): number =>
   Object.values(schedule).reduce((total, items) => total + items.length, 0);
+
+const parseReleaseDate = (value?: string | null): number | null => {
+  if (!value) return null;
+
+  const parts = value.split(' ')[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const timestamp = parts
+    ? Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
+    : Date.parse(value);
+
+  return Number.isNaN(timestamp) ? null : timestamp;
+};
+
+const isStaleEntry = (item: ScrapedAnimeItem): boolean => {
+  const timestamp = parseReleaseDate(item.last_episode_date);
+  if (timestamp === null) return false;
+
+  return Date.now() - timestamp > STALE_AFTER_DAYS * DAY_MS;
+};
+
+// Otakudesu keeps finished anime in its weekly list. Drop entries that have
+// not released an episode for three weeks so the schedule stays current.
+const removeStaleEntries = (schedule: ScrapedSchedule): ScrapedSchedule => {
+  for (const day of DAYS) {
+    schedule[day] = schedule[day].filter((item) => !isStaleEntry(item));
+  }
+
+  return schedule;
+};
 
 const createScheduleItem = (title: string, endpoint: string, day: string): ScrapedAnimeItem => ({
   id: stableId(endpoint),
@@ -154,10 +184,12 @@ export const scrapeSchedule = async (): Promise<ScrapedSchedule> => {
 
   if (countItems(schedule) > 0) {
     enrichSchedule(schedule, byEndpoint);
-    return schedule;
+    removeStaleEntries(schedule);
+
+    if (countItems(schedule) > 0) return schedule;
   }
 
-  const fallback = buildFallbackSchedule(byEndpoint);
+  const fallback = removeStaleEntries(buildFallbackSchedule(byEndpoint));
   if (countItems(fallback) > 0) {
     console.warn('[Schedule] Memakai jadwal fallback dari daftar ongoing.');
     return fallback;
