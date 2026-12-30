@@ -456,7 +456,7 @@ export function generateCSPDirectives(): string {
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     img-src 'self' data: https: blob:;
     font-src 'self' https://fonts.gstatic.com;
-    connect-src 'self' https://api.supabase.co https://*.supabase.co https://*.film.idho.eu.org;
+    connect-src 'self' https://api.supabase.co https://*.supabase.co https://*.film.idho.my.id;
     frame-src 'self' https:;
     child-src 'self' blob:;
     media-src 'self' https: blob:;

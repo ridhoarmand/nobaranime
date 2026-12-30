@@ -19,22 +19,22 @@ export function Footer() {
             <h4 className="text-white font-semibold mb-4">Explore</h4>
             <ul className="space-y-2">
               <li>
-                <a href="https://anime.idho.eu.org" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
+                <a href="https://anime.idho.my.id" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
                   Anime
                 </a>
               </li>
               <li>
-                <a href="https://film.idho.eu.org" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
+                <a href="https://film.idho.my.id" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
                   Film & Series
                 </a>
               </li>
               <li>
-                <a href="https://dracin.idho.eu.org" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
+                <a href="https://dracin.idho.my.id" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
                   Dracin
                 </a>
               </li>
               <li>
-                <a href="https://drakor.idho.eu.org" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
+                <a href="https://drakor.idho.my.id" target="_blank" rel="noopener noreferrer" className="text-gray-400 hover:text-white text-sm transition">
                   Drakor
                 </a>
               </li>
